@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;padding:0;background:#0e141d;}
+*{box-sizing:border-box;}
+input,select,button,textarea{font-family:inherit;}
+input:focus,select:focus,textarea:focus{outline:2px solid rgba(76,141,255,.5);outline-offset:-1px;}
+button{cursor:pointer;}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+@keyframes drawerIn{from{transform:translateX(24px);opacity:0}to{transform:translateX(0);opacity:1}}
+::placeholder{color:#5b6878;}
+.print-only{display:none;}
+@media print{
+  .screen-only{display:none !important;}
+  .print-only{display:block !important;}
+  html,body{background:#fff !important;}
+}
+</style>
+</helmet>
+<div class="screen-only" style="min-height:100vh;background:#0e141d;color:#e6ebf2;font-family:Inter,system-ui,sans-serif;font-size:14px;">
+
+  <!-- ===== Header ===== -->
+  <header data-screen-label="Header" style="position:sticky;top:0;z-index:20;background:rgba(14,20,29,.92);backdrop-filter:blur(8px);border-bottom:1px solid #1f2937;">
+    <div style="max-width:1080px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:8px;margin-right:4px;">
+        <div style="width:26px;height:26px;border-radius:7px;background:#4c8dff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#0b1220;">TI</div>
+        <div style="font-weight:600;font-size:14.5px;letter-spacing:-.01em;">Estoque</div>
+      </div>
+      <nav style="display:flex;gap:2px;background:#151d29;border:1px solid #232e3f;border-radius:9px;padding:3px;">
+        <button onClick="{{ goEstoque }}" style="height:26px;padding:0 12px;border-radius:6px;border:none;background:{{ tabEstoqueBg }};color:{{ tabEstoqueColor }};font-size:12px;font-weight:600;">Estoque</button>
+        <button onClick="{{ goRelatorios }}" style="height:26px;padding:0 12px;border-radius:6px;border:none;background:{{ tabRelBg }};color:{{ tabRelColor }};font-size:12px;font-weight:600;">Relatórios</button>
+      </nav>
+      <sc-if value="{{ showEstoqueControls }}" hint-placeholder-val="{{ true }}">
+      <div style="flex:1 1 180px;min-width:150px;position:relative;">
+        <input ref="{{ searchRef }}" value="{{ search }}" onChange="{{ onSearch }}" placeholder="Buscar item…  ( / )" style="width:100%;height:34px;padding:0 12px;border-radius:8px;border:1px solid #232e3f;background:#151d29;color:#e6ebf2;font-size:13.5px;"></input>
+      </div>
+      <select value="{{ category }}" onChange="{{ onCategory }}" style="height:34px;padding:0 8px;border-radius:8px;border:1px solid #232e3f;background:#151d29;color:#e6ebf2;font-size:13px;max-width:190px;">
+        <sc-for list="{{ categoryOptions }}" as="c" hint-placeholder-count="3">
+          <option value="{{ c }}">{{ c }}</option>
+        </sc-for>
+      </select>
+      <button onClick="{{ toggleLowOnly }}" style="height:34px;padding:0 12px;border-radius:8px;border:1px solid {{ lowBtnBorder }};background:{{ lowBtnBg }};color:{{ lowBtnColor }};font-size:13px;font-weight:500;display:flex;align-items:center;gap:7px;white-space:nowrap;">
+        <span style="width:7px;height:7px;border-radius:50%;background:#f87171;"></span>
+        Somente em falta
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;background:rgba(248,113,113,.14);color:#fca5a5;padding:1px 6px;border-radius:99px;">{{ lowCount }}</span>
+      </button>
+      <button onClick="{{ openModal }}" style="height:34px;padding:0 14px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:13px;font-weight:600;white-space:nowrap;">+ Novo item</button>
+      </sc-if>
+      <sc-if value="{{ showReportControls }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:1;"></div>
+        <button onClick="{{ doPrint }}" style="height:34px;padding:0 14px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:13px;font-weight:600;white-space:nowrap;">Imprimir lista de faltas</button>
+      </sc-if>
+    </div>
+  </header>
+
+  <main style="max-width:1080px;margin:0 auto;padding:16px 16px 80px;">
+
+    <sc-if value="{{ showLowBar }}" hint-placeholder-val="{{ false }}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding:9px 14px;border:1px solid rgba(248,113,113,.3);background:rgba(248,113,113,.07);border-radius:10px;">
+        <div style="font-size:13px;color:#fca5a5;">{{ lowBarText }}</div>
+        <button onClick="{{ doPrint }}" style="height:30px;padding:0 13px;border-radius:8px;border:1px solid rgba(248,113,113,.4);background:rgba(248,113,113,.12);color:#fca5a5;font-size:12.5px;font-weight:600;">Imprimir lista para a gestora</button>
+      </div>
+    </sc-if>
+
+    <!-- ===== Desktop table ===== -->
+    <sc-if value="{{ showDesktop }}" hint-placeholder-val="{{ true }}">
+      <div data-screen-label="Lista de itens (desktop)" style="border:1px solid #1f2937;border-radius:12px;overflow:hidden;background:#111823;">
+        <div style="display:grid;grid-template-columns:minmax(0,1fr) 180px 170px 90px 120px;gap:0 12px;padding:0 14px;height:38px;align-items:center;border-bottom:1px solid #1f2937;background:#151d29;font-size:11.5px;font-weight:600;color:#8a97a8;text-transform:uppercase;letter-spacing:.05em;">
+          <button onClick="{{ sortByName }}" style="background:none;border:none;color:inherit;font:inherit;text-align:left;padding:0;text-transform:inherit;letter-spacing:inherit;">Item {{ arrowName }}</button>
+          <button onClick="{{ sortByCategory }}" style="background:none;border:none;color:inherit;font:inherit;text-align:left;padding:0;text-transform:inherit;letter-spacing:inherit;">Categoria {{ arrowCategory }}</button>
+          <button onClick="{{ sortByQty }}" style="background:none;border:none;color:inherit;font:inherit;text-align:right;padding:0 34px 0 0;text-transform:inherit;letter-spacing:inherit;">Quantidade {{ arrowQty }}</button>
+          <div style="text-align:right;">Mín.</div>
+          <div style="text-align:right;">Atualizado</div>
+        </div>
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="8">
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) 180px 170px 90px 120px;gap:0 12px;padding:0 14px;min-height:{{ rowMinH }};align-items:center;border-bottom:1px solid #18202e;background:{{ r.rowBg }};" style-hover="background:#161f2d">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <button onClick="{{ r.openDrawer }}" style="background:none;border:none;padding:0;color:#e6ebf2;font-size:13.5px;font-weight:500;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" style-hover="color:#4c8dff;text-decoration:underline">{{ r.name }}</button>
+              <sc-if value="{{ r.low }}" hint-placeholder-val="{{ false }}">
+                <span style="flex:none;font-size:10.5px;font-weight:600;color:#fca5a5;background:rgba(248,113,113,.13);border:1px solid rgba(248,113,113,.25);padding:1.5px 7px;border-radius:99px;">EM FALTA</span>
+              </sc-if>
+            </div>
+            <div style="font-size:12.5px;color:#8a97a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ r.category }}</div>
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
+              <button onClick="{{ r.dec }}" title="−1" style="width:26px;height:26px;border-radius:7px;border:1px solid #232e3f;background:#151d29;color:#8a97a8;font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;" style-hover="border-color:#4c8dff;color:#e6ebf2">−</button>
+              <button onClick="{{ r.openPop }}" title="Ajustar quantidade" style="min-width:58px;padding:3px 6px;border-radius:7px;border:1px solid transparent;background:none;text-align:right;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:600;color:{{ r.qtyColor }};" style-hover="border-color:#232e3f;background:#151d29">{{ r.qtyText }}<span style="font-size:10.5px;font-weight:500;color:#5b6878;margin-left:4px;">{{ r.unit }}</span></button>
+              <button onClick="{{ r.inc }}" title="+1" style="width:26px;height:26px;border-radius:7px;border:1px solid #232e3f;background:#151d29;color:#8a97a8;font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;" style-hover="border-color:#4c8dff;color:#e6ebf2">+</button>
+            </div>
+            <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#5b6878;">{{ r.minText }}</div>
+            <div style="text-align:right;font-size:12px;color:#5b6878;white-space:nowrap;">{{ r.updated }}</div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <!-- ===== Mobile cards ===== -->
+    <sc-if value="{{ showMobile }}" hint-placeholder-val="{{ false }}">
+      <div data-screen-label="Lista de itens (mobile)" style="display:flex;flex-direction:column;gap:8px;">
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="5">
+          <div style="border:1px solid {{ r.cardBorder }};border-radius:12px;background:{{ r.cardBg }};padding:12px 12px 12px 14px;display:flex;align-items:center;gap:10px;">
+            <div style="flex:1;min-width:0;" onClick="{{ r.openDrawer }}">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <div style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ r.name }}</div>
+                <sc-if value="{{ r.low }}" hint-placeholder-val="{{ false }}">
+                  <span style="flex:none;font-size:10px;font-weight:600;color:#fca5a5;background:rgba(248,113,113,.13);padding:1.5px 6px;border-radius:99px;">EM FALTA</span>
+                </sc-if>
+              </div>
+              <div style="font-size:11.5px;color:#8a97a8;margin-top:2px;">{{ r.category }} · mín. {{ r.minText }} · {{ r.updated }}</div>
+            </div>
+            <button onClick="{{ r.dec }}" style="width:44px;height:44px;flex:none;border-radius:11px;border:1px solid #232e3f;background:#151d29;color:#e6ebf2;font-size:20px;">−</button>
+            <button onClick="{{ r.openPop }}" style="min-width:52px;height:44px;flex:none;border:none;background:none;text-align:center;font-family:'JetBrains Mono',monospace;font-size:17px;font-weight:600;color:{{ r.qtyColor }};padding:0 2px;">{{ r.qtyText }}</button>
+            <button onClick="{{ r.inc }}" style="width:44px;height:44px;flex:none;border-radius:11px;border:1px solid #232e3f;background:#151d29;color:#e6ebf2;font-size:20px;">+</button>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <!-- ===== Relatórios ===== -->
+    <sc-if value="{{ showRelatorios }}" hint-placeholder-val="{{ false }}">
+      <div data-screen-label="Relatórios">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+          <div style="font-size:12px;color:#8a97a8;margin-right:2px;">Período:</div>
+          <sc-for list="{{ periodChips }}" as="p" hint-placeholder-count="3">
+            <button onClick="{{ p.onClick }}" style="height:28px;padding:0 13px;border-radius:99px;border:1px solid {{ p.border }};background:{{ p.bg }};color:{{ p.color }};font-size:12px;font-weight:500;">{{ p.label }}</button>
+          </sc-for>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px;">
+          <sc-for list="{{ statCards }}" as="c" hint-placeholder-count="4">
+            <div style="border:1px solid #1f2937;border-radius:12px;background:#111823;padding:14px 16px;">
+              <div style="font-size:11.5px;color:#8a97a8;font-weight:500;">{{ c.label }}</div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:24px;font-weight:600;color:{{ c.color }};margin-top:4px;">{{ c.value }}</div>
+              <div style="font-size:11px;color:#5b6878;margin-top:2px;">{{ c.sub }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="border:1px solid #1f2937;border-radius:12px;background:#111823;padding:16px;">
+            <div style="font-size:12.5px;font-weight:600;margin-bottom:12px;">Saídas por categoria</div>
+            <sc-if value="{{ hasCatBars }}" hint-placeholder-val="{{ true }}">
+              <div style="display:flex;flex-direction:column;gap:11px;">
+                <sc-for list="{{ catBars }}" as="c" hint-placeholder-count="3">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:4px;">
+                      <span style="color:#c3ccd9;">{{ c.name }}</span>
+                      <span style="font-family:'JetBrains Mono',monospace;color:#fca5a5;">−{{ c.value }}</span>
+                    </div>
+                    <div style="height:6px;background:#18202e;border-radius:99px;overflow:hidden;">
+                      <div style="height:100%;width:{{ c.pct }}%;background:#f87171;border-radius:99px;"></div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ noCatBars }}" hint-placeholder-val="{{ false }}">
+              <div style="font-size:12.5px;color:#5b6878;padding:8px 0;">Sem saídas no período.</div>
+            </sc-if>
+          </div>
+          <div style="border:1px solid #1f2937;border-radius:12px;background:#111823;padding:16px;">
+            <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">Itens mais movimentados</div>
+            <sc-if value="{{ hasTopItems }}" hint-placeholder-val="{{ true }}">
+              <div style="display:flex;flex-direction:column;">
+                <sc-for list="{{ topItems }}" as="t" hint-placeholder-count="5">
+                  <div style="display:flex;justify-content:space-between;gap:10px;padding:7.5px 0;border-bottom:1px solid #18202e;align-items:baseline;">
+                    <div style="font-size:12.5px;color:#c3ccd9;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{{ t.name }}</div>
+                    <div style="font-family:'JetBrains Mono',monospace;font-size:12px;flex:none;white-space:nowrap;"><span style="color:#6ee7b7;">{{ t.inText }}</span> <span style="color:#5b6878;">/</span> <span style="color:#fca5a5;">{{ t.outText }}</span></div>
+                  </div>
+                </sc-for>
+              </div>
+            </sc-if>
+            <sc-if value="{{ noTopItems }}" hint-placeholder-val="{{ false }}">
+              <div style="font-size:12.5px;color:#5b6878;padding:8px 0;">Sem movimentações no período.</div>
+            </sc-if>
+          </div>
+        </div>
+        <div style="border:1px solid #1f2937;border-radius:12px;background:#111823;overflow:hidden;">
+          <div style="padding:13px 16px;border-bottom:1px solid #1f2937;display:flex;justify-content:space-between;align-items:baseline;gap:10px;">
+            <div style="font-size:12.5px;font-weight:600;">Movimentações no período</div>
+            <div style="font-size:11.5px;color:#5b6878;">{{ movesCount }}</div>
+          </div>
+          <sc-if value="{{ hasRecent }}" hint-placeholder-val="{{ true }}">
+            <sc-for list="{{ recentMoves }}" as="mv" hint-placeholder-count="6">
+              <div style="display:flex;gap:12px;padding:9px 16px;border-bottom:1px solid #18202e;align-items:baseline;">
+                <div style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;color:{{ mv.color }};min-width:44px;text-align:right;flex:none;">{{ mv.deltaText }}</div>
+                <div style="flex:1;min-width:0;">
+                  <span style="font-size:13px;color:#e6ebf2;font-weight:500;">{{ mv.item }}</span>
+                  <sc-if value="{{ mv.hasNote }}" hint-placeholder-val="{{ false }}">
+                    <span style="font-size:12px;color:#8a97a8;"> — {{ mv.note }}</span>
+                  </sc-if>
+                </div>
+                <div style="font-size:11.5px;color:#5b6878;white-space:nowrap;flex:none;">{{ mv.when }} · {{ mv.who }}</div>
+              </div>
+            </sc-for>
+          </sc-if>
+          <sc-if value="{{ noRecent }}" hint-placeholder-val="{{ false }}">
+            <div style="font-size:12.5px;color:#5b6878;padding:14px 16px;">Sem movimentações no período.</div>
+          </sc-if>
+        </div>
+      </div>
+    </sc-if>
+
+    <!-- ===== Empty states ===== -->
+    <sc-if value="{{ showEmptySearch }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:64px 20px;text-align:center;color:#8a97a8;">
+        <div style="font-size:15px;font-weight:600;color:#e6ebf2;margin-bottom:6px;">Nada encontrado</div>
+        <div style="font-size:13px;">Nenhum item corresponde a "{{ search }}"{{ emptyFilterHint }}.</div>
+        <button onClick="{{ clearFilters }}" style="margin-top:14px;height:32px;padding:0 14px;border-radius:8px;border:1px solid #232e3f;background:#151d29;color:#e6ebf2;font-size:13px;">Limpar busca e filtros</button>
+      </div>
+    </sc-if>
+    <sc-if value="{{ showEmptyAll }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:80px 20px;text-align:center;color:#8a97a8;">
+        <div style="font-size:15px;font-weight:600;color:#e6ebf2;margin-bottom:6px;">Nenhum item cadastrado</div>
+        <div style="font-size:13px;">Cadastre o primeiro item do estoque para começar.</div>
+        <button onClick="{{ openModal }}" style="margin-top:16px;height:36px;padding:0 16px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:13px;font-weight:600;">+ Novo item</button>
+      </div>
+    </sc-if>
+  </main>
+
+  <!-- ===== Popover de ajuste ===== -->
+  <sc-if value="{{ popOpen }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ closePop }}" style="position:fixed;inset:0;z-index:40;"></div>
+    <div data-screen-label="Popover de ajuste de quantidade" style="position:fixed;left:{{ popX }}px;top:{{ popY }}px;z-index:41;width:264px;background:#1a2332;border:1px solid #2b3850;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.5);padding:14px;animation:fadeIn .12s ease;">
+      <div style="font-size:12px;color:#8a97a8;margin-bottom:2px;">Ajustar quantidade</div>
+      <div style="font-size:13.5px;font-weight:600;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{{ popName }}</div>
+      <input autoFocus="{{ true }}" value="{{ popValue }}" onChange="{{ onPopValue }}" onKeyDown="{{ onPopKey }}" placeholder="+50, -5 ou 20" style="width:100%;height:38px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:600;"></input>
+      <div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:{{ popPreviewColor }};margin:7px 0 9px;min-height:15px;">{{ popPreview }}</div>
+      <input value="{{ popNote }}" onChange="{{ onPopNote }}" onKeyDown="{{ onPopKey }}" placeholder="Observação (opcional)" style="width:100%;height:32px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:12.5px;"></input>
+      <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end;">
+        <button onClick="{{ closePop }}" style="height:32px;padding:0 12px;border-radius:8px;border:1px solid #2b3850;background:none;color:#8a97a8;font-size:12.5px;">Cancelar</button>
+        <button onClick="{{ confirmPop }}" style="height:32px;padding:0 14px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:12.5px;font-weight:600;">Confirmar</button>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===== Modal novo item ===== -->
+  <sc-if value="{{ modalOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position:fixed;inset:0;z-index:50;background:rgba(5,8,13,.6);backdrop-filter:blur(2px);display:flex;align-items:flex-start;justify-content:center;padding:9vh 16px 16px;animation:fadeIn .12s ease;" onClick="{{ closeModal }}">
+      <div data-screen-label="Modal de novo item" onClick="{{ stop }}" style="width:420px;max-width:100%;background:#1a2332;border:1px solid #2b3850;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.55);padding:20px;">
+        <div style="font-size:15px;font-weight:600;margin-bottom:16px;">Novo item</div>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div>
+            <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Nome *</label>
+            <input autoFocus="{{ true }}" value="{{ mName }}" onChange="{{ onMName }}" placeholder="Ex.: Cabo de rede Cat6 2m" style="width:100%;height:36px;padding:0 10px;border-radius:8px;border:1px solid {{ mNameBorder }};background:#111823;color:#e6ebf2;font-size:13.5px;"></input>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 110px;gap:10px;">
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Categoria</label>
+              <select value="{{ mCategory }}" onChange="{{ onMCategory }}" style="width:100%;height:36px;padding:0 8px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:13px;">
+                <sc-for list="{{ categories }}" as="c" hint-placeholder-count="3">
+                  <option value="{{ c }}">{{ c }}</option>
+                </sc-for>
+              </select>
+            </div>
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Unidade</label>
+              <select value="{{ mUnit }}" onChange="{{ onMUnit }}" style="width:100%;height:36px;padding:0 8px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:13px;">
+                <option value="un">un</option>
+                <option value="m">m</option>
+                <option value="cx">cx</option>
+                <option value="pct">pct</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Quantidade inicial</label>
+              <input type="number" value="{{ mQty }}" onChange="{{ onMQty }}" style="width:100%;height:36px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-family:'JetBrains Mono',monospace;font-size:14px;"></input>
+            </div>
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Estoque mínimo</label>
+              <input type="number" value="{{ mMin }}" onChange="{{ onMMin }}" placeholder="opcional" style="width:100%;height:36px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-family:'JetBrains Mono',monospace;font-size:14px;"></input>
+            </div>
+          </div>
+          <div>
+            <label style="display:block;font-size:11.5px;font-weight:500;color:#8a97a8;margin-bottom:5px;">Observação</label>
+            <input value="{{ mNote }}" onChange="{{ onMNote }}" placeholder="opcional" style="width:100%;height:36px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:13px;"></input>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:18px;justify-content:flex-end;flex-wrap:wrap;">
+          <button onClick="{{ closeModal }}" style="height:34px;padding:0 12px;border-radius:8px;border:1px solid #2b3850;background:none;color:#8a97a8;font-size:13px;">Cancelar</button>
+          <button onClick="{{ saveAndAnother }}" style="height:34px;padding:0 12px;border-radius:8px;border:1px solid #2b3850;background:#151d29;color:#e6ebf2;font-size:13px;font-weight:500;">Salvar e cadastrar outro</button>
+          <button onClick="{{ saveModal }}" style="height:34px;padding:0 16px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:13px;font-weight:600;">Salvar</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===== Drawer detalhe/histórico ===== -->
+  <sc-if value="{{ drawerOpen }}" hint-placeholder-val="{{ false }}">
+    <div onClick="{{ closeDrawer }}" style="position:fixed;inset:0;z-index:45;background:rgba(5,8,13,.45);animation:fadeIn .12s ease;"></div>
+    <div data-screen-label="Drawer de detalhe e histórico" style="position:fixed;top:0;right:0;bottom:0;z-index:46;width:min(430px,100vw);background:#141c28;border-left:1px solid #2b3850;box-shadow:-24px 0 60px rgba(0,0,0,.45);display:flex;flex-direction:column;animation:drawerIn .16s ease;">
+      <div style="padding:16px 18px 14px;border-bottom:1px solid #1f2937;display:flex;align-items:flex-start;gap:10px;">
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:16px;font-weight:600;">{{ dName }}</div>
+          <div style="font-size:12px;color:#8a97a8;margin-top:3px;">{{ dCategory }} · <span style="font-family:'JetBrains Mono',monospace;color:{{ dQtyColor }};font-weight:600;">{{ dQty }} {{ dUnit }}</span> em estoque</div>
+        </div>
+        <button onClick="{{ closeDrawer }}" style="width:30px;height:30px;flex:none;border-radius:8px;border:1px solid #2b3850;background:none;color:#8a97a8;font-size:15px;">✕</button>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding:16px 18px;">
+        <div style="font-size:11px;font-weight:600;color:#8a97a8;text-transform:uppercase;letter-spacing:.06em;margin-bottom:10px;">Dados cadastrais</div>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:8px;">
+          <input value="{{ deName }}" onChange="{{ onDeName }}" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:13.5px;"></input>
+          <div style="display:grid;grid-template-columns:1fr 90px 90px;gap:8px;">
+            <select value="{{ deCategory }}" onChange="{{ onDeCategory }}" style="height:34px;padding:0 8px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:12.5px;">
+              <sc-for list="{{ categories }}" as="c" hint-placeholder-count="3">
+                <option value="{{ c }}">{{ c }}</option>
+              </sc-for>
+            </select>
+            <input type="number" value="{{ deMin }}" onChange="{{ onDeMin }}" placeholder="mín." title="Estoque mínimo" style="height:34px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-family:'JetBrains Mono',monospace;font-size:13px;"></input>
+            <select value="{{ deUnit }}" onChange="{{ onDeUnit }}" style="height:34px;padding:0 8px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:12.5px;">
+              <option value="un">un</option>
+              <option value="m">m</option>
+              <option value="cx">cx</option>
+              <option value="pct">pct</option>
+            </select>
+          </div>
+          <input value="{{ deNote }}" onChange="{{ onDeNote }}" placeholder="Observação" style="width:100%;height:34px;padding:0 10px;border-radius:8px;border:1px solid #2b3850;background:#111823;color:#e6ebf2;font-size:13px;"></input>
+          <div style="display:flex;justify-content:flex-end;">
+            <button onClick="{{ saveDrawer }}" style="height:30px;padding:0 12px;border-radius:8px;border:none;background:#4c8dff;color:#0b1220;font-size:12.5px;font-weight:600;">Salvar alterações</button>
+          </div>
+        </div>
+        <div style="font-size:11px;font-weight:600;color:#8a97a8;text-transform:uppercase;letter-spacing:.06em;margin:18px 0 10px;">Histórico</div>
+        <div style="display:flex;flex-direction:column;">
+          <sc-for list="{{ dHistory }}" as="h" hint-placeholder-count="4">
+            <div style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid #1c2534;align-items:baseline;">
+              <div style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;color:{{ h.color }};min-width:44px;text-align:right;">{{ h.deltaText }}</div>
+              <div style="flex:1;min-width:0;">
+                <div style="font-size:12.5px;color:#c3ccd9;">{{ h.label }}</div>
+                <sc-if value="{{ h.hasNote }}" hint-placeholder-val="{{ false }}">
+                  <div style="font-size:12px;color:#8a97a8;margin-top:1px;">“{{ h.note }}”</div>
+                </sc-if>
+              </div>
+              <div style="font-size:11.5px;color:#5b6878;white-space:nowrap;">{{ h.when }} · {{ h.who }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <!-- ===== Toast ===== -->
+  <sc-if value="{{ toastOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position:fixed;left:50%;bottom:22px;z-index:60;transform:translateX(-50%);background:#1a2332;border:1px solid #2b3850;border-radius:10px;padding:9px 14px;font-size:13px;color:#e6ebf2;box-shadow:0 12px 32px rgba(0,0,0,.5);animation:toastIn .15s ease;white-space:nowrap;">{{ toastMsg }}</div>
+  </sc-if>
+</div>
+
+<!-- ===== Documento de impressão: itens em falta ===== -->
+<div class="print-only" data-screen-label="Impressão — itens em falta" style="background:#fff;color:#111;font-family:Inter,system-ui,sans-serif;padding:16px 8px;">
+  <div style="max-width:720px;margin:0 auto;">
+    <div style="border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:baseline;gap:12px;">
+      <div>
+        <div style="font-size:17px;font-weight:700;">Solicitação de reposição de estoque</div>
+        <div style="font-size:12px;color:#444;margin-top:2px;">Setor de TI — Almoxarifado</div>
+      </div>
+      <div style="font-size:12px;color:#444;white-space:nowrap;">Emitido em {{ printDate }}</div>
+    </div>
+    <div style="font-size:12.5px;color:#222;margin-bottom:12px;">Itens atualmente abaixo do estoque mínimo ({{ lowCount }}). Solicita-se aprovação para reposição conforme quantidades sugeridas.</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+      <thead>
+        <tr>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;">Item</th>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;">Categoria</th>
+          <th style="text-align:right;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;">Em estoque</th>
+          <th style="text-align:right;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;">Mínimo</th>
+          <th style="text-align:right;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;">Repor (mín.)</th>
+          <th style="text-align:left;padding:6px 8px;border:1px solid #888;background:#efefef;font-weight:600;width:90px;">Qtde sugerida</th>
+        </tr>
+      </thead>
+      <tbody>
+        <sc-for list="{{ lowItems }}" as="li" hint-placeholder-count="3">
+          <tr>
+            <td style="padding:6px 8px;border:1px solid #888;font-weight:500;">{{ li.name }}</td>
+            <td style="padding:6px 8px;border:1px solid #888;color:#333;">{{ li.category }}</td>
+            <td style="padding:6px 8px;border:1px solid #888;text-align:right;">{{ li.qtyText }}</td>
+            <td style="padding:6px 8px;border:1px solid #888;text-align:right;">{{ li.minText }}</td>
+            <td style="padding:6px 8px;border:1px solid #888;text-align:right;font-weight:700;">{{ li.reporText }}</td>
+            <td style="padding:6px 8px;border:1px solid #888;"></td>
+          </tr>
+        </sc-for>
+      </tbody>
+    </table>
+    <div style="font-size:11px;color:#555;margin-top:10px;">"Repor (mín.)" é a quantidade mínima para o item voltar ao estoque mínimo. A coluna "Qtde sugerida" pode ser preenchida à mão.</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;forceMobile&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Layout&quot;},&quot;density&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;compacta&quot;,&quot;confortável&quot;],&quot;default&quot;:&quot;compacta&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Layout&quot;}}">
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.searchRef = React.createRef();
+    this.state = {
+      items: this.load(),
+      search: '', category: 'Todas', lowOnly: false,
+      view: 'estoque', reportPeriod: 30,
+      sortKey: 'name', sortDir: 1,
+      pop: null,          // {id, x, y, value, note}
+      modal: null,        // {name, category, qty, min, unit, note, tried}
+      drawer: null,       // {id, name, category, min, unit, note}
+      toast: null,
+      isMobile: typeof window !== 'undefined' ? window.innerWidth < 700 : false,
+    };
+  }
+
+  seed() {
+    const now = Date.now(), H = 3600e3, D = 24 * H;
+    const mk = (name, category, qty, min, unit, ago, hist) => ({
+      id: name, name, category, qty, min, unit, note: '',
+      updatedAt: now - ago,
+      history: (hist || []).concat([{ ts: now - 30 * D, delta: qty, note: 'Cadastro inicial', who: 'Rafael' }])
+    });
+    return [
+      mk('Cabo de rede Cat6 2m', 'Cabos e conectores', 34, 10, 'un', 2 * H, [
+        { ts: now - 2 * H, delta: -4, note: 'Bancadas do lab 2', who: 'Juliana' },
+        { ts: now - 3 * D, delta: 20, note: 'Compra NF 4412', who: 'Marcos' }]),
+      mk('Cabo HDMI 1.5m', 'Cabos e conectores', 8, 10, 'un', 5 * H, [
+        { ts: now - 5 * H, delta: -2, note: 'Sala de reunião 3', who: 'Rafael' }]),
+      mk('Conector RJ45', 'Cabos e conectores', 240, 100, 'un', 6 * D, []),
+      mk('Cabo de força tripolar', 'Cabos e conectores', 15, 8, 'un', 9 * D, []),
+      mk('Mouse USB', 'Periféricos', 12, 5, 'un', 26 * H, [
+        { ts: now - 26 * H, delta: -1, note: 'Troca — financeiro', who: 'Juliana' }]),
+      mk('Teclado ABNT2', 'Periféricos', 6, 4, 'un', 26 * H, []),
+      mk('Headset com microfone', 'Periféricos', 3, 5, 'un', 2 * D, [
+        { ts: now - 2 * D, delta: -2, note: 'Onboarding suporte', who: 'Marcos' }]),
+      mk('Webcam 1080p', 'Periféricos', 4, 2, 'un', 12 * D, []),
+      mk('Toner HP 105A', 'Toners e suprimentos', 2, 3, 'un', 3 * H, [
+        { ts: now - 3 * H, delta: -1, note: 'Impressora RH', who: 'Rafael' }]),
+      mk('Toner Brother TN-1060', 'Toners e suprimentos', 7, 3, 'un', 8 * D, []),
+      mk('Papel A4 (caixa)', 'Toners e suprimentos', 9, 4, 'cx', 4 * D, []),
+      mk('SSD 480GB', 'Peças e componentes', 5, 3, 'un', 7 * D, []),
+      mk('Memória DDR4 8GB', 'Peças e componentes', 3, 4, 'un', 32 * H, [
+        { ts: now - 32 * H, delta: -1, note: 'Upgrade máquina dev-07', who: 'Marcos' }]),
+      mk('Fonte ATX 500W', 'Peças e componentes', 6, 2, 'un', 15 * D, []),
+      mk('Monitor 24"', 'Equipamentos', 3, 2, 'un', 10 * D, []),
+      mk('Switch 8 portas', 'Equipamentos', 2, 1, 'un', 20 * D, []),
+    ];
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem('ti-estoque-v1');
+      if (raw) { const p = JSON.parse(raw); if (Array.isArray(p) && p.length >= 0) return p; }
+    } catch (e) {}
+    return this.seed();
+  }
+  save(items) { try { localStorage.setItem('ti-estoque-v1', JSON.stringify(items)); } catch (e) {} }
+
+  componentDidMount() {
+    this._onResize = () => this.setState({ isMobile: window.innerWidth < 700 });
+    window.addEventListener('resize', this._onResize);
+    this._onKey = (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      const typing = tag === 'input' || tag === 'select' || tag === 'textarea';
+      if (e.key === '/' && !typing) {
+        e.preventDefault();
+        if (this.searchRef.current) this.searchRef.current.focus();
+      }
+      if (e.key === 'Escape') this.setState({ pop: null, modal: null, drawer: null });
+    };
+    window.addEventListener('keydown', this._onKey);
+  }
+  componentWillUnmount() {
+    window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('keydown', this._onKey);
+  }
+
+  fmtDate(ts) {
+    const d = new Date(ts), now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(d, now)) return 'hoje ' + hm;
+    const yest = new Date(now.getTime() - 864e5);
+    if (sameDay(d, yest)) return 'ontem ' + hm;
+    const meses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+    return d.getDate() + ' ' + meses[d.getMonth()];
+  }
+
+  toast(msg) {
+    clearTimeout(this._tt);
+    this.setState({ toast: msg });
+    this._tt = setTimeout(() => this.setState({ toast: null }), 2400);
+  }
+
+  mutate(id, delta, note) {
+    let msg = '';
+    this.setState((s) => {
+      const items = s.items.map((it) => {
+        if (it.id !== id) return it;
+        const q = Math.max(0, it.qty + delta);
+        const real = q - it.qty;
+        if (real === 0) { msg = it.name + ': já está em 0'; return it; }
+        msg = it.name + ': ' + (real > 0 ? '+' : '') + real + ' → ' + q + ' ' + it.unit;
+        return { ...it, qty: q, updatedAt: Date.now(), history: [{ ts: Date.now(), delta: real, note: note || '', who: 'você' }, ...it.history] };
+      });
+      this.save(items);
+      return { items };
+    }, () => { if (msg) this.toast(msg); });
+  }
+
+  parsePop(pop, item) {
+    if (!pop || !item) return null;
+    const v = (pop.value || '').trim();
+    const m = v.match(/^([+-])?\s*(\d+)$/);
+    if (!m) return null;
+    const n = parseInt(m[2], 10);
+    const delta = m[1] === '+' ? n : m[1] === '-' ? -n : n - item.qty;
+    return { delta, next: Math.max(0, item.qty + delta) };
+  }
+
+  confirmPop() {
+    const { pop, items } = this.state;
+    const item = items.find((i) => i.id === pop.id);
+    const p = this.parsePop(pop, item);
+    if (!p) return;
+    this.setState({ pop: null });
+    if (p.delta !== 0) this.mutate(pop.id, p.delta, pop.note);
+  }
+
+  emptyModal() { return { name: '', category: 'Cabos e conectores', qty: '0', min: '', unit: 'un', note: '', tried: false }; }
+
+  saveModal(another) {
+    const m = this.state.modal;
+    if (!m.name.trim()) { this.setState({ modal: { ...m, tried: true } }); return; }
+    const qty = Math.max(0, parseInt(m.qty, 10) || 0);
+    const item = {
+      id: m.name.trim() + '-' + Date.now(), name: m.name.trim(), category: m.category,
+      qty, min: m.min === '' ? null : Math.max(0, parseInt(m.min, 10) || 0),
+      unit: m.unit, note: m.note, updatedAt: Date.now(),
+      history: [{ ts: Date.now(), delta: qty, note: 'Cadastro inicial', who: 'você' }]
+    };
+    this.setState((s) => { const items = [item, ...s.items]; this.save(items); return { items, modal: another ? this.emptyModal() : null }; });
+    this.toast('Item cadastrado: ' + item.name);
+  }
+
+  openDrawer(item) {
+    this.setState({ drawer: { id: item.id, name: item.name, category: item.category, min: item.min == null ? '' : String(item.min), unit: item.unit, note: item.note || '' } });
+  }
+
+  saveDrawer() {
+    const d = this.state.drawer;
+    if (!d.name.trim()) return;
+    this.setState((s) => {
+      const items = s.items.map((it) => it.id !== d.id ? it : {
+        ...it, name: d.name.trim(), category: d.category,
+        min: d.min === '' ? null : Math.max(0, parseInt(d.min, 10) || 0),
+        unit: d.unit, note: d.note
+      });
+      this.save(items);
+      return { items };
+    }, () => this.toast('Alterações salvas'));
+  }
+
+  movesInPeriod() {
+    const s = this.state;
+    const period = s.reportPeriod ?? 30;
+    const cutoff = period ? Date.now() - period * 864e5 : 0;
+    const moves = [];
+    s.items.forEach((it) => (it.history || []).forEach((h) => {
+      if (h.ts >= cutoff) moves.push({ ...h, item: it.name, unit: it.unit, category: it.category });
+    }));
+    moves.sort((a, b) => b.ts - a.ts);
+    return moves;
+  }
+
+  exportCsv() {
+    const moves = this.movesInPeriod();
+    const esc = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const lines = ['data;item;quantidade;quem;observacao'];
+    moves.forEach((m) => lines.push([esc(new Date(m.ts).toLocaleString('pt-BR')), esc(m.item), m.delta, esc(m.who), esc(m.note)].join(';')));
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'movimentacoes-estoque.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    this.toast('CSV exportado');
+  }
+
+  setSort(key) {
+    this.setState((s) => s.sortKey === key ? { sortDir: -s.sortDir } : { sortKey: key, sortDir: 1 });
+  }
+
+  renderVals() {
+    const s = this.state;
+    const categories = ['Cabos e conectores', 'Periféricos', 'Toners e suprimentos', 'Peças e componentes', 'Equipamentos'];
+    const isMobile = (this.props.forceMobile ?? false) || s.isMobile;
+    const q = s.search.trim().toLowerCase();
+
+    let list = s.items.filter((it) =>
+      (!q || it.name.toLowerCase().includes(q)) &&
+      (s.category === 'Todas' || it.category === s.category) &&
+      (!s.lowOnly || (it.min != null && it.qty < it.min))
+    );
+    const dir = s.sortDir;
+    list = list.slice().sort((a, b) => {
+      if (s.sortKey === 'qty') return (a.qty - b.qty) * dir;
+      if (s.sortKey === 'category') return (a.category.localeCompare(b.category) || a.name.localeCompare(b.name)) * dir;
+      return a.name.localeCompare(b.name) * dir;
+    });
+
+    const rows = list.map((it) => {
+      const low = it.min != null && it.qty < it.min;
+      return {
+        id: it.id, name: it.name, category: it.category, unit: it.unit,
+        qtyText: String(it.qty),
+        minText: it.min == null ? '—' : String(it.min),
+        updated: this.fmtDate(it.updatedAt),
+        low,
+        qtyColor: low ? '#fca5a5' : '#e6ebf2',
+        rowBg: low ? 'rgba(248,113,113,.05)' : 'transparent',
+        cardBg: low ? '#1c1620' : '#111823',
+        cardBorder: low ? 'rgba(248,113,113,.3)' : '#1f2937',
+        inc: () => this.mutate(it.id, 1),
+        dec: () => this.mutate(it.id, -1),
+        openDrawer: () => this.openDrawer(it),
+        openPop: (e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const x = Math.min(Math.max(8, r.left + r.width / 2 - 132), window.innerWidth - 272);
+          const y = Math.min(r.bottom + 6, window.innerHeight - 230);
+          this.setState({ pop: { id: it.id, x, y, value: '', note: '' } });
+        },
+      };
+    });
+
+    const lowCount = s.items.filter((it) => it.min != null && it.qty < it.min).length;
+    const arrow = (k) => s.sortKey === k ? (s.sortDir === 1 ? '↑' : '↓') : '';
+
+    // Relatórios
+    const onEstoque = (s.view || 'estoque') === 'estoque';
+    const period = s.reportPeriod ?? 30;
+    const moves = this.movesInPeriod();
+    const movesIn = moves.filter((m) => m.delta > 0);
+    const movesOut = moves.filter((m) => m.delta < 0);
+    const entradas = movesIn.reduce((a, m) => a + m.delta, 0);
+    const saidas = movesOut.reduce((a, m) => a - m.delta, 0);
+    const catTotals = {};
+    movesOut.forEach((m) => { catTotals[m.category] = (catTotals[m.category] || 0) - m.delta; });
+    const maxCat = Math.max(1, ...Object.values(catTotals));
+    const catBars = Object.entries(catTotals).sort((a, b) => b[1] - a[1])
+      .map(([name, v]) => ({ name, value: String(v), pct: Math.round(v / maxCat * 100) }));
+    const itemTotals = {};
+    moves.forEach((m) => {
+      const t = itemTotals[m.item] || (itemTotals[m.item] = { in: 0, out: 0 });
+      if (m.delta > 0) t.in += m.delta; else t.out -= m.delta;
+    });
+    const topItems = Object.entries(itemTotals)
+      .map(([name, t]) => ({ name, total: t.in + t.out, inText: '+' + t.in, outText: '−' + t.out }))
+      .sort((a, b) => b.total - a.total).slice(0, 6);
+    const recentMoves = moves.slice(0, 25).map((m) => ({
+      item: m.item,
+      deltaText: (m.delta > 0 ? '+' : '') + m.delta,
+      color: m.delta > 0 ? '#6ee7b7' : '#fca5a5',
+      note: m.note, hasNote: !!m.note,
+      who: m.who, when: this.fmtDate(m.ts),
+    }));
+    const periodChips = [{ label: '7 dias', v: 7 }, { label: '30 dias', v: 30 }, { label: 'Tudo', v: 0 }].map((p) => {
+      const on = period === p.v;
+      return {
+        label: p.label,
+        bg: on ? 'rgba(76,141,255,.15)' : '#151d29',
+        border: on ? 'rgba(76,141,255,.5)' : '#232e3f',
+        color: on ? '#7fb2ff' : '#8a97a8',
+        onClick: () => this.setState({ reportPeriod: p.v }),
+      };
+    });
+    const totalUnits = s.items.reduce((a, it) => a + it.qty, 0);
+    const statCards = [
+      { label: 'Entradas no período', value: '+' + entradas, color: '#6ee7b7', sub: movesIn.length + ' movimentações' },
+      { label: 'Saídas no período', value: '−' + saidas, color: '#fca5a5', sub: movesOut.length + ' movimentações' },
+      { label: 'Em falta agora', value: String(lowCount), color: lowCount ? '#fca5a5' : '#e6ebf2', sub: 'abaixo do mínimo' },
+      { label: 'Itens cadastrados', value: String(s.items.length), color: '#e6ebf2', sub: totalUnits + ' unidades somadas' },
+    ];
+
+    // Documento de impressão (itens em falta)
+    const lowItems = s.items.filter((it) => it.min != null && it.qty < it.min)
+      .sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name))
+      .map((it) => ({
+        name: it.name, category: it.category,
+        qtyText: it.qty + ' ' + it.unit,
+        minText: String(it.min),
+        reporText: (it.min - it.qty) + ' ' + it.unit,
+      }));
+    const now = new Date();
+    const printDate = now.toLocaleDateString('pt-BR') + ' às ' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+
+    // Popover
+    const pop = s.pop;
+    const popItem = pop ? s.items.find((i) => i.id === pop.id) : null;
+    const parsed = this.parsePop(pop, popItem);
+    let popPreview = '', popPreviewColor = '#5b6878';
+    if (popItem) {
+      if (parsed) {
+        popPreview = popItem.qty + ' → ' + parsed.next + ' ' + popItem.unit;
+        popPreviewColor = parsed.next < popItem.qty ? '#fca5a5' : '#7fb2ff';
+      } else if ((pop.value || '').trim()) {
+        popPreview = 'valor inválido'; popPreviewColor = '#f87171';
+      } else {
+        popPreview = 'atual: ' + popItem.qty + ' ' + popItem.unit;
+      }
+    }
+
+    // Drawer
+    const d = s.drawer;
+    const dItem = d ? s.items.find((i) => i.id === d.id) : null;
+    const dHistory = dItem ? dItem.history.map((h) => ({
+      deltaText: (h.delta > 0 ? '+' : '') + h.delta,
+      color: h.delta > 0 ? '#6ee7b7' : h.delta < 0 ? '#fca5a5' : '#8a97a8',
+      label: h.delta > 0 ? 'Entrada' : h.delta < 0 ? 'Saída' : 'Ajuste',
+      note: h.note, hasNote: !!h.note,
+      when: this.fmtDate(h.ts), who: h.who,
+    })) : [];
+    const dLow = dItem && dItem.min != null && dItem.qty < dItem.min;
+
+    const m = s.modal || {};
+    const density = this.props.density ?? 'compacta';
+
+    return {
+      searchRef: this.searchRef,
+      search: s.search,
+      onSearch: (e) => this.setState({ search: e.target.value }),
+      category: s.category,
+      categoryOptions: ['Todas', ...categories],
+      categories,
+      onCategory: (e) => this.setState({ category: e.target.value }),
+      lowOnly: s.lowOnly,
+      toggleLowOnly: () => this.setState({ lowOnly: !s.lowOnly }),
+      lowCount: String(lowCount),
+      lowBtnBg: s.lowOnly ? 'rgba(248,113,113,.12)' : '#151d29',
+      lowBtnBorder: s.lowOnly ? 'rgba(248,113,113,.45)' : '#232e3f',
+      lowBtnColor: s.lowOnly ? '#fca5a5' : '#8a97a8',
+      openModal: () => this.setState({ modal: this.emptyModal() }),
+
+      rows,
+      rowMinH: density === 'confortável' ? '52px' : '40px',
+      showDesktop: onEstoque && !isMobile && rows.length > 0,
+      showMobile: onEstoque && isMobile && rows.length > 0,
+      showEmptyAll: onEstoque && s.items.length === 0,
+      showEmptySearch: onEstoque && s.items.length > 0 && rows.length === 0,
+
+      goEstoque: () => this.setState({ view: 'estoque' }),
+      goRelatorios: () => this.setState({ view: 'relatorios' }),
+      tabEstoqueBg: onEstoque ? '#232e3f' : 'transparent',
+      tabEstoqueColor: onEstoque ? '#e6ebf2' : '#8a97a8',
+      tabRelBg: onEstoque ? 'transparent' : '#232e3f',
+      tabRelColor: onEstoque ? '#8a97a8' : '#e6ebf2',
+      showEstoqueControls: onEstoque,
+      showReportControls: !onEstoque,
+      showRelatorios: !onEstoque,
+      periodChips, statCards,
+      catBars, hasCatBars: catBars.length > 0, noCatBars: catBars.length === 0,
+      topItems, hasTopItems: topItems.length > 0, noTopItems: topItems.length === 0,
+      recentMoves, hasRecent: recentMoves.length > 0, noRecent: recentMoves.length === 0,
+      movesCount: moves.length + ' registros',
+      exportCsv: () => this.exportCsv(),
+      lowItems, printDate,
+      showLowBar: !!s.lowOnly && onEstoque && lowItems.length > 0,
+      lowBarText: lowItems.length + (lowItems.length === 1 ? ' item abaixo do estoque mínimo' : ' itens abaixo do estoque mínimo'),
+      doPrint: () => {
+        if (!lowItems.length) { this.toast('Nenhum item em falta para imprimir'); return; }
+        this.setState({ pop: null, modal: null, drawer: null }, () => setTimeout(() => window.print(), 60));
+      },
+      emptyFilterHint: (s.category !== 'Todas' || s.lowOnly) ? ' com os filtros ativos' : '',
+      clearFilters: () => this.setState({ search: '', category: 'Todas', lowOnly: false }),
+      sortByName: () => this.setSort('name'),
+      sortByQty: () => this.setSort('qty'),
+      sortByCategory: () => this.setSort('category'),
+      arrowName: arrow('name'), arrowQty: arrow('qty'), arrowCategory: arrow('category'),
+
+      popOpen: !!pop && !!popItem,
+      popX: pop ? pop.x : 0, popY: pop ? pop.y : 0,
+      popName: popItem ? popItem.name : '',
+      popValue: pop ? pop.value : '',
+      popNote: pop ? pop.note : '',
+      onPopValue: (e) => this.setState({ pop: { ...pop, value: e.target.value } }),
+      onPopNote: (e) => this.setState({ pop: { ...pop, note: e.target.value } }),
+      onPopKey: (e) => { if (e.key === 'Enter') this.confirmPop(); },
+      popPreview, popPreviewColor,
+      closePop: () => this.setState({ pop: null }),
+      confirmPop: () => this.confirmPop(),
+
+      modalOpen: !!s.modal,
+      mName: m.name || '', mCategory: m.category || categories[0], mQty: m.qty ?? '0',
+      mMin: m.min || '', mUnit: m.unit || 'un', mNote: m.note || '',
+      mNameBorder: m.tried && !(m.name || '').trim() ? '#f87171' : '#2b3850',
+      onMName: (e) => this.setState({ modal: { ...m, name: e.target.value } }),
+      onMCategory: (e) => this.setState({ modal: { ...m, category: e.target.value } }),
+      onMQty: (e) => this.setState({ modal: { ...m, qty: e.target.value } }),
+      onMMin: (e) => this.setState({ modal: { ...m, min: e.target.value } }),
+      onMUnit: (e) => this.setState({ modal: { ...m, unit: e.target.value } }),
+      onMNote: (e) => this.setState({ modal: { ...m, note: e.target.value } }),
+      closeModal: () => this.setState({ modal: null }),
+      saveModal: () => this.saveModal(false),
+      saveAndAnother: () => this.saveModal(true),
+      stop: (e) => e.stopPropagation(),
+
+      drawerOpen: !!d && !!dItem,
+      dName: dItem ? dItem.name : '',
+      dCategory: dItem ? dItem.category : '',
+      dQty: dItem ? String(dItem.qty) : '',
+      dUnit: dItem ? dItem.unit : '',
+      dQtyColor: dLow ? '#fca5a5' : '#6ee7b7',
+      dHistory,
+      deName: d ? d.name : '', deCategory: d ? d.category : '', deMin: d ? d.min : '',
+      deUnit: d ? d.unit : 'un', deNote: d ? d.note : '',
+      onDeName: (e) => this.setState({ drawer: { ...d, name: e.target.value } }),
+      onDeCategory: (e) => this.setState({ drawer: { ...d, category: e.target.value } }),
+      onDeMin: (e) => this.setState({ drawer: { ...d, min: e.target.value } }),
+      onDeUnit: (e) => this.setState({ drawer: { ...d, unit: e.target.value } }),
+      onDeNote: (e) => this.setState({ drawer: { ...d, note: e.target.value } }),
+      saveDrawer: () => this.saveDrawer(),
+      closeDrawer: () => this.setState({ drawer: null }),
+
+      toastOpen: !!s.toast,
+      toastMsg: s.toast || '',
+    };
+  }
+}
+</script>
+</body>
+</html>
