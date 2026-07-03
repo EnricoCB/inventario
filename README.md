@@ -1,25 +1,64 @@
-# CODING AGENTS: READ THIS FIRST
+# Controle de Estoque TI
 
-This is a **handoff bundle** from Claude Design (claude.ai/design).
+Aplicação web interna para a equipe do setor de TI controlar o estoque: cadastro de itens,
+quantidade de cada um, entradas e saídas — com relatórios e impressão da lista de faltas
+para a gestora.
 
-A user mocked up designs in HTML/CSS/JS using an AI design tool, then exported this bundle so a coding agent can implement the designs for real.
+Implementação do design criado no Claude Design (bundle original em `project/` e transcrito
+em `chats/`).
 
-## What you should do — IMPORTANT
+## Stack
 
-**Read the chat transcripts first.** There are 1 chat transcript(s) in `chats/`. The transcripts show the full back-and-forth between the user and the design assistant — they tell you **what the user actually wants** and **where they landed** after iterating. Don't skip them. The final HTML files are the output, but the chat is where the intent lives.
+- **Front-end:** React 18 + TypeScript + Vite (fontes Inter e JetBrains Mono empacotadas — funciona sem internet)
+- **Back-end:** Node.js + Express + SQLite (`better-sqlite3`), sessões por cookie
+- **Dados compartilhados:** todos os usuários veem o mesmo estoque (banco em `data/estoque.db`)
 
-**Read `project/Controle de Estoque TI.dc.html` in full.** The user had this file open when they triggered the handoff, so it's almost certainly the primary design they want built. Read it top to bottom — don't skim. Then **follow its imports**: open every file it pulls in (shared components, CSS, scripts) so you understand how the pieces fit together before you start implementing.
+## Como rodar
 
-**If anything is ambiguous, ask the user to confirm before you start implementing.** It's much cheaper to clarify scope up front than to build the wrong thing.
+```bash
+npm install
 
-## About the design files
+# Desenvolvimento (API na porta 3001 + Vite na 5173, com proxy /api)
+npm run dev
 
-The design medium is **HTML/CSS/JS** — these are prototypes, not production code. Your job is to **recreate them pixel-perfectly** in whatever technology makes sense for the target codebase (React, Vue, native, whatever fits). Match the visual output; don't copy the prototype's internal structure unless it happens to fit.
+# Produção (build + servidor único na porta 3001)
+npm run build
+npm start
+```
 
-**Don't render these files in a browser or take screenshots unless the user asks you to.** Everything you need — dimensions, colors, layout rules — is spelled out in the source. Read the HTML and CSS directly; a screenshot won't tell you anything they don't.
+Na primeira vez, o app pede para criar o primeiro usuário (login simples: nome + senha).
+Cada entrada/saída fica registrada no histórico com quem fez.
 
-## Bundle contents
+### Dados de demonstração
 
-- `README.md` — this file
-- `chats/` — conversation transcripts (read these!)
-- `project/` — the `Controle de Estoque TI` project files (HTML prototypes, assets, components)
+```bash
+npm run seed             # carrega 16 itens de exemplo (só se o banco estiver vazio)
+npm run seed -- --force  # apaga itens/movimentações e recarrega os exemplos
+```
+
+## Funcionalidades
+
+- **Estoque (tela principal):** busca instantânea (atalho `/`), filtro por categoria,
+  filtro "Somente em falta", ordenação por nome/categoria/quantidade, botões **+**/**−**
+  na linha, popover de ajuste (aceita `+50`, `-5` ou valor absoluto, com observação),
+  itens abaixo do mínimo destacados com badge **EM FALTA**
+- **Mobile:** as linhas viram cards compactos com botões grandes para o dedo (< 700px)
+- **Cadastro:** modal "Novo item" com "Salvar e cadastrar outro"
+- **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações
+- **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,
+  saídas por categoria, itens mais movimentados, lista de movimentações
+- **Impressão:** "Solicitação de reposição de estoque" em papel branco com colunas
+  Em estoque / Mínimo / Repor (mín.) e coluna "Qtde sugerida" em branco para preencher
+  à mão — pelo botão nos Relatórios ou pela faixa vermelha do filtro "Somente em falta"
+
+## Estrutura
+
+```
+server/   API Express + SQLite (index.js, routes.js, auth.js, db.js, seed.js)
+src/      Front-end React (components/, App.tsx, styles.css)
+project/  Protótipo original do Claude Design (referência de design)
+chats/    Transcrição da conversa de design (decisões e iterações)
+data/     Banco SQLite (criado em runtime, fora do git)
+```
+
+Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`).

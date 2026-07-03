@@ -1,0 +1,32 @@
+{
+  "name": "controle-estoque-ti",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Controle de estoque do setor de TI — app interno de itens, entradas e saídas",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,green \"node server/index.js\" \"vite\"",
+    "build": "tsc -b && vite build",
+    "start": "cross-env NODE_ENV=production node server/index.js",
+    "seed": "node server/seed.js",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@types/react": "^18.3.20",
+    "@types/react-dom": "^18.3.6",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "playwright": "^1.61.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.8.3",
+    "vite": "^5.4.19"
+  }
+}
