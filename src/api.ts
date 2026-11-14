@@ -1,10 +1,16 @@
-import type { Item, Movement, User } from './types';
+import type { Conservacao, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, User } from './types';
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** código de erro do servidor (ex.: 'duplicado', 'senha_curta', 'ja_aberto') */
+  code?: string;
+  /** corpo completo da resposta de erro (ex.: { item } no 409 'duplicado') */
+  data: Record<string, unknown> | null;
+  constructor(status: number, message: string, data: Record<string, unknown> | null = null) {
     super(message);
     this.status = status;
+    this.data = data;
+    this.code = data && typeof data.code === 'string' ? data.code : undefined;
   }
 }
 
@@ -20,31 +26,124 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     /* respostas sem corpo */
   }
   if (!res.ok) {
-    const msg =
-      body && typeof body === 'object' && 'error' in body
-        ? String((body as { error: unknown }).error)
-        : `Erro ${res.status}`;
-    throw new ApiError(res.status, msg);
+    const obj = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+    const msg = obj && 'error' in obj ? String(obj.error) : `Erro ${res.status}`;
+    throw new ApiError(res.status, msg, obj);
   }
   return body as T;
 }
 
 const post = <T>(path: string, data?: unknown) =>
   request<T>(path, { method: 'POST', body: JSON.stringify(data ?? {}) });
+const patch = <T>(path: string, data: unknown) =>
+  request<T>(path, { method: 'PATCH', body: JSON.stringify(data) });
+const put = <T>(path: string, data: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(data) });
+
+export interface NewItemPayload {
+  name: string;
+  category: string;
+  unit: string;
+  min: number | null;
+  qty: number;
+  qtyDefeito: number;
+  qtyDescarte: number;
+  conservacao: Conservacao;
+  location: string;
+  patrimonios: string;
+  reporFlag?: boolean;
+  note: string;
+}
+
+/** Campos editáveis em "Dados cadastrais". */
+export type ItemFields = Partial<
+  Pick<Item, 'name' | 'category' | 'min' | 'unit' | 'note' | 'conservacao' | 'location' | 'patrimonios' | 'reporFlag'>
+>;
+
+/**
+ * PATCH /items/:id — só os campos enviados mudam. `expect` = o valor de cada campo editado no
+ * momento em que a pessoa começou a editar: se outra pessoa mudou algum deles nesse meio tempo,
+ * o servidor responde 409 { code: 'alterado', campos, item } em vez de sobrescrever.
+ */
+export type ItemPatch = ItemFields & { expect?: ItemFields };
+
+/** POST /items/:id/registrar — SOMA nos três baldes. */
+export interface RegistrarPayload {
+  uso: number;
+  defeito: number;
+  descarte: number;
+  location: string;
+  conservacao?: Conservacao;
+  patrimonios?: string;
+  note?: string;
+}
+
+/**
+ * POST /items/:id/estado — valores ABSOLUTOS (ausente = mantém). `base` = a situação que a pessoa
+ * viu ao abrir: se o item mudou desde então, volta 409 { code: 'alterado', item }.
+ */
+export interface EstadoPayload {
+  uso?: number;
+  defeito?: number;
+  descarte?: number;
+  conservacao?: Conservacao;
+  note?: string;
+  base?: { uso: number; defeito: number; descarte: number; conservacao: Conservacao };
+}
+
+const qs = (params: Record<string, string | number | undefined | null>) => {
+  const parts = Object.entries(params)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+  return parts.length ? `?${parts.join('&')}` : '';
+};
 
 export const api = {
+  // auth
   me: () => request<{ user: User | null; hasUsers: boolean }>('/auth/me'),
   login: (name: string, password: string) => post<{ user: User }>('/auth/login', { name, password }),
+  /** Só funciona sem nenhum usuário (primeiro acesso); senão 403 'cadastro_fechado'. */
   register: (name: string, password: string) => post<{ user: User }>('/auth/register', { name, password }),
   logout: () => post<{ ok: true }>('/auth/logout'),
 
+  // usuários
+  users: () => request<Member[]>('/users'),
+  /** Cria membro sem trocar a sessão de quem criou. */
+  createUser: (name: string, password: string) => post<Member>('/users', { name, password }),
+  resetPassword: (id: number, password: string) => patch<{ ok: true }>(`/users/${id}/password`, { password }),
+  changeMyPassword: (current: string, password: string) => patch<{ ok: true }>('/me/password', { current, password }),
+
+  // configurações
+  settings: () => request<{ orgName: string }>('/settings'),
+  saveSettings: (orgName: string) => put<{ orgName: string }>('/settings', { orgName }),
+
+  // itens
   items: () => request<Item[]>('/items'),
-  createItem: (data: { name: string; category: string; qty: number; min: number | null; unit: string; note: string }) =>
-    post<Item>('/items', data),
-  updateItem: (id: number, data: { name: string; category: string; min: number | null; unit: string; note: string }) =>
-    request<Item>(`/items/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  /** 409 { code: 'duplicado', item } se já existe um item com o mesmo nome normalizado. */
+  createItem: (data: NewItemPayload) => post<Item>('/items', data),
+  updateItem: (id: number, data: ItemPatch) => patch<Item>(`/items/${id}`, data),
   adjust: (id: number, delta: number, note?: string) =>
     post<{ item: Item; realDelta: number }>(`/items/${id}/adjust`, { delta, note: note ?? '' }),
+  registrar: (id: number, data: RegistrarPayload) =>
+    post<{ item: Item; movement: Movement }>(`/items/${id}/registrar`, data),
+  estado: (id: number, data: EstadoPayload) =>
+    post<{ item: Item; movement: Movement | null }>(`/items/${id}/estado`, data),
 
-  movements: () => request<Movement[]>('/movements'),
+  // movimentações
+  movements: (filters: { itemId?: number; levId?: number; kind?: MovementKind } = {}) =>
+    request<Movement[]>(`/movements${qs(filters)}`),
+
+  // levantamentos
+  levantamentos: () => request<Lev[]>('/levantamentos'),
+  levAtual: () => request<LevAtual>('/levantamentos/atual'),
+  levGet: (id: number) => request<{ levantamento: Lev; andamento: Andamento }>(`/levantamentos/${id}`),
+  /** 409 { code: 'ja_aberto', levantamento } se já houver um aberto. */
+  levStart: (titulo: string) => post<{ levantamento: Lev; zerados: number }>('/levantamentos', { titulo }),
+  levEncerrar: (id: number) =>
+    post<{ levantamento: Lev; arquivo: string | null; aviso: string | null }>(`/levantamentos/${id}/encerrar`),
+};
+
+/** Downloads: um <a href download> comum basta (autenticado pelo cookie de sessão). */
+export const downloads = {
+  levPlanilha: (id: number) => `/api/levantamentos/${id}/planilha.xlsx`,
+  estoquePlanilha: '/api/export/planilha.xlsx',
 };

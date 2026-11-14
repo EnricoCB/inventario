@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db } from './db.js';
+import { db, getSetting, setSetting } from './db.js';
 import {
   hashPassword,
   verifyPassword,
@@ -11,40 +11,41 @@ import {
   clearSessionCookie,
   requireAuth,
 } from './auth.js';
+import { stmts, itemRow, levRow, MOVEMENT_SELECT, openLevantamento, recordMovement } from './model.js';
+import { normalizeName, cleanPatrimonios, mergePatrimonios, patrimonioLines } from './normalize.js';
+import { UNITS, CONSERVACAO_VALUES, conservacaoLabel } from './vocab.js';
+import {
+  andamento,
+  startLevantamento,
+  closeLevantamento,
+  closedPlanilhaBuffer,
+  defaultTitulo,
+  LevError,
+} from './levantamento.js';
+import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
 
 export const api = Router();
 
 // ---------- helpers ----------
 
-const itemRow = (r) =>
-  r && {
-    id: r.id,
-    name: r.name,
-    category: r.category,
-    qty: r.qty,
-    min: r.min,
-    unit: r.unit,
-    note: r.note,
-    updatedAt: r.updated_at,
-  };
+class HttpError extends Error {
+  constructor(status, message, extra = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
 
-const stmts = {
-  itemById: db.prepare('SELECT * FROM items WHERE id = ?'),
-  allItems: db.prepare('SELECT * FROM items'),
-  insertItem: db.prepare(
-    `INSERT INTO items (name, category, qty, min, unit, note, updated_at, created_at)
-     VALUES (@name, @category, @qty, @min, @unit, @note, @now, @now)`
-  ),
-  updateItem: db.prepare(
-    `UPDATE items SET name = @name, category = @category, min = @min, unit = @unit, note = @note WHERE id = @id`
-  ),
-  adjustQty: db.prepare('UPDATE items SET qty = @qty, updated_at = @now WHERE id = @id'),
-  insertMovement: db.prepare(
-    `INSERT INTO movements (item_id, delta, note, who, ts) VALUES (@itemId, @delta, @note, @who, @ts)`
-  ),
-  userByName: db.prepare('SELECT * FROM users WHERE name = ?'),
-  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?)'),
-  countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+/** Envolve um handler (síncrono ou async): erros HTTP viram JSON {error, ...extra}. */
+const h = (fn) => async (req, res, next) => {
+  try {
+    await fn(req, res, next);
+  } catch (err) {
+    if (err instanceof HttpError || err instanceof LevError) {
+      return res.status(err.status).json({ error: err.message, ...err.extra });
+    }
+    next(err);
+  }
 };
 
 const parseIntOr = (v, fallback) => {
@@ -58,33 +59,146 @@ const parseMin = (v) => {
   return Math.max(0, parseIntOr(v, 0));
 };
 
-const UNITS = ['un', 'm', 'cx', 'pct'];
+/** Quantidade: inteiro ≥ 0 ('' / null / ausente → 0). */
+function parseCount(v, label) {
+  if (v === undefined || v === null || v === '') return 0;
+  const n = typeof v === 'number' ? v : Number(String(v).trim());
+  if (!Number.isInteger(n) || n < 0 || n > 1e9) {
+    throw new HttpError(400, `${label}: informe um número inteiro maior ou igual a zero`, { code: 'quantidade_invalida' });
+  }
+  return n;
+}
+
+/** Conservação: undefined = não veio; '' = não informado. Aceita o valor ou o rótulo ("Bom"). */
+function parseConservacao(v) {
+  if (v === undefined) return undefined;
+  const s = normalizeName(v ?? '');
+  if (!CONSERVACAO_VALUES.includes(s)) {
+    throw new HttpError(400, 'Conservação inválida (use novo, bom, regular, ruim ou vazio)', { code: 'conservacao_invalida' });
+  }
+  return s;
+}
+
+function parseText(v, label, max) {
+  const s = String(v ?? '').trim();
+  if (s.length > max) throw new HttpError(400, `${label} muito longo (máx. ${max} caracteres)`);
+  return s;
+}
+
+/** Observação (item ou registro). */
+const NOTE_MAX = 2000;
+const parseNote = (v) => parseText(v, 'Observação', NOTE_MAX);
+
+/**
+ * Patrimônios: uma linha por bem. Teto abaixo do limite de uma célula do Excel (32.767 caracteres),
+ * conferido também depois de anexar as linhas de um registro.
+ */
+const PATRIMONIOS_MAX = 30000;
+function checkPatrimonios(text) {
+  if (text.length > PATRIMONIOS_MAX) {
+    throw new HttpError(
+      400,
+      `Patrimônios: o texto passaria de ${PATRIMONIOS_MAX.toLocaleString('pt-BR')} caracteres (limite da planilha). ` +
+        'Divida o item (ex.: por local ou modelo) ou encurte as observações dos tombos.',
+      { code: 'patrimonios_longo' }
+    );
+  }
+  return text;
+}
+const parsePatrimoniosText = (v) => checkPatrimonios(cleanPatrimonios(v));
+
+const parseBool = (v) => (v === true || v === 1 || v === '1' || v === 'true' || v === 'on' ? 1 : 0);
+
+const parseId = (v) => {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 ? n : -1;
+};
+
+function getItemOr404(id) {
+  const item = stmts.itemById.get(parseId(id));
+  if (!item) throw new HttpError(404, 'Item não encontrado');
+  return item;
+}
+
+/** Outro item com o mesmo nome normalizado → 409 'duplicado'. */
+function assertNoDuplicate(name, exceptId = null) {
+  const key = normalizeName(name);
+  const dup = stmts.itemNames.all().find((r) => r.id !== exceptId && normalizeName(r.name) === key);
+  if (dup) {
+    throw new HttpError(409, `Já existe um item chamado "${dup.name}"`, {
+      code: 'duplicado',
+      item: itemRow(stmts.itemById.get(dup.id)),
+    });
+  }
+}
+
+const MIN_PASSWORD = 6;
+function parseNewPassword(v) {
+  const password = String(v ?? '');
+  if (password.length < MIN_PASSWORD) {
+    throw new HttpError(400, `Senha deve ter pelo menos ${MIN_PASSWORD} caracteres`, { code: 'senha_curta' });
+  }
+  return password;
+}
+function parseUserName(v) {
+  const name = String(v ?? '').trim();
+  if (!name) throw new HttpError(400, 'Informe o nome');
+  if (name.length > 60) throw new HttpError(400, 'Nome muito longo');
+  return name;
+}
+
+const userStmts = {
+  userByName: db.prepare('SELECT * FROM users WHERE name = ?'),
+  userById: db.prepare('SELECT * FROM users WHERE id = ?'),
+  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?)'),
+  countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
+  listUsers: db.prepare('SELECT id, name, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
+  setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
+  deleteSessionsOf: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+  deleteOtherSessions: db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?'),
+};
+
+function sendXlsx(res, buf, filename) {
+  res.setHeader('Content-Type', XLSX_MIME);
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(buf);
+}
 
 // ---------- auth ----------
 
 api.get('/auth/me', (req, res) => {
   const user = userForToken(readSessionToken(req));
-  const hasUsers = stmts.countUsers.get().n > 0;
+  const hasUsers = userStmts.countUsers.get().n > 0;
   res.json({ user, hasUsers });
 });
 
-api.post('/auth/register', (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  const password = String(req.body?.password ?? '');
-  if (!name) return res.status(400).json({ error: 'Informe o nome' });
-  if (name.length > 60) return res.status(400).json({ error: 'Nome muito longo' });
-  if (password.length < 4) return res.status(400).json({ error: 'Senha deve ter pelo menos 4 caracteres' });
-  if (stmts.userByName.get(name)) return res.status(409).json({ error: 'Já existe um usuário com esse nome' });
-  const info = stmts.insertUser.run(name, hashPassword(password), Date.now());
-  const token = createSession(info.lastInsertRowid);
-  setSessionCookie(res, token);
-  res.json({ user: { id: info.lastInsertRowid, name } });
-});
+/** Só no primeiro acesso (nenhum usuário). Depois, contas novas são criadas em POST /users. */
+api.post(
+  '/auth/register',
+  h((req, res) => {
+    const name = parseUserName(req.body?.name);
+    const password = parseNewPassword(req.body?.password);
+    const id = db.transaction(() => {
+      if (userStmts.countUsers.get().n > 0) {
+        throw new HttpError(403, 'Peça a alguém da equipe para criar seu acesso em Membros da equipe.', {
+          code: 'cadastro_fechado',
+        });
+      }
+      return userStmts.insertUser.run(name, hashPassword(password), Date.now()).lastInsertRowid;
+    })();
+    setSessionCookie(res, createSession(id));
+    res.json({ user: { id, name } });
+  })
+);
 
 api.post('/auth/login', (req, res) => {
   const name = String(req.body?.name ?? '').trim();
   const password = String(req.body?.password ?? '');
-  const user = stmts.userByName.get(name);
+  const user = userStmts.userByName.get(name);
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: 'Nome ou senha incorretos' });
   }
@@ -99,99 +213,459 @@ api.post('/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- items ----------
+// ---------- daqui para baixo, só autenticado ----------
 
 api.use(requireAuth);
+
+// ---------- usuários ----------
+
+api.get('/users', (_req, res) => {
+  res.json(userStmts.listUsers.all());
+});
+
+/** Cria membro sem abrir sessão nem trocar o cookie de quem criou. */
+api.post(
+  '/users',
+  h((req, res) => {
+    const name = parseUserName(req.body?.name);
+    const password = parseNewPassword(req.body?.password);
+    if (userStmts.userByName.get(name)) {
+      throw new HttpError(409, 'Já existe um usuário com esse nome', { code: 'usuario_existe' });
+    }
+    const now = Date.now();
+    const id = userStmts.insertUser.run(name, hashPassword(password), now).lastInsertRowid;
+    res.status(201).json({ id, name, createdAt: now });
+  })
+);
+
+/** Redefine a senha de OUTRO membro e encerra as sessões dele. */
+api.patch(
+  '/users/:id/password',
+  h((req, res) => {
+    const target = userStmts.userById.get(parseId(req.params.id));
+    if (!target) throw new HttpError(404, 'Usuário não encontrado');
+    if (target.id === req.user.id) {
+      throw new HttpError(400, 'Para a sua própria senha, use "Trocar minha senha"', { code: 'use_me_password' });
+    }
+    const password = parseNewPassword(req.body?.password);
+    db.transaction(() => {
+      userStmts.setPassword.run(hashPassword(password), target.id);
+      userStmts.deleteSessionsOf.run(target.id);
+    })();
+    res.json({ ok: true });
+  })
+);
+
+/** Troca a própria senha (exige a atual). Mantém esta sessão e encerra as outras. */
+api.patch(
+  '/me/password',
+  h((req, res) => {
+    const me = userStmts.userById.get(req.user.id);
+    if (!verifyPassword(String(req.body?.current ?? ''), me.password_hash)) {
+      // 400 (e não 401) para o front não tratar como sessão expirada
+      throw new HttpError(400, 'Senha atual incorreta', { code: 'senha_incorreta' });
+    }
+    const password = parseNewPassword(req.body?.password);
+    db.transaction(() => {
+      userStmts.setPassword.run(hashPassword(password), me.id);
+      userStmts.deleteOtherSessions.run(me.id, readSessionToken(req));
+    })();
+    res.json({ ok: true });
+  })
+);
+
+// ---------- configurações ----------
+
+api.get('/settings', (_req, res) => {
+  res.json({ orgName: getSetting('org_name', 'SERTI') });
+});
+
+api.put(
+  '/settings',
+  h((req, res) => {
+    if (req.body?.orgName !== undefined) {
+      const orgName = parseText(req.body.orgName, 'Nome do setor', 80);
+      if (!orgName) throw new HttpError(400, 'Informe o nome do setor');
+      setSetting('org_name', orgName);
+    }
+    res.json({ orgName: getSetting('org_name', 'SERTI') });
+  })
+);
+
+// ---------- items ----------
 
 api.get('/items', (_req, res) => {
   res.json(stmts.allItems.all().map(itemRow));
 });
 
-api.post('/items', (req, res) => {
-  const b = req.body ?? {};
-  const name = String(b.name ?? '').trim();
-  if (!name) return res.status(400).json({ error: 'Informe o nome do item' });
-  const qty = Math.max(0, parseIntOr(b.qty, 0));
-  const item = {
-    name,
-    category: String(b.category ?? '').trim() || 'Outros',
-    qty,
-    min: parseMin(b.min),
-    unit: UNITS.includes(b.unit) ? b.unit : 'un',
-    note: String(b.note ?? ''),
-    now: Date.now(),
-  };
-  const created = db.transaction(() => {
-    const info = stmts.insertItem.run(item);
-    stmts.insertMovement.run({
-      itemId: info.lastInsertRowid,
-      delta: qty,
-      note: 'Cadastro inicial',
-      who: req.user.name,
-      ts: item.now,
+api.post(
+  '/items',
+  h((req, res) => {
+    const b = req.body ?? {};
+    const name = parseText(b.name, 'Nome', 200);
+    if (!name) throw new HttpError(400, 'Informe o nome do item');
+    const item = {
+      name,
+      category: parseText(b.category, 'Categoria', 80) || 'Outros',
+      qty: parseCount(b.qty, 'Em condições de uso'),
+      qtyDefeito: parseCount(b.qtyDefeito, 'Com defeito'),
+      qtyDescarte: parseCount(b.qtyDescarte, 'Para descarte'),
+      min: parseMin(b.min),
+      unit: UNITS.includes(b.unit) ? b.unit : 'un',
+      note: parseNote(b.note),
+      conservacao: parseConservacao(b.conservacao) ?? '',
+      location: parseText(b.location, 'Local', 120),
+      patrimonios: parsePatrimoniosText(b.patrimonios),
+      reporFlag: parseBool(b.reporFlag),
+      createdBy: req.user.name,
+      now: Date.now(),
+    };
+    const created = db.transaction(() => {
+      assertNoDuplicate(name);
+      const lev = openLevantamento();
+      const info = stmts.insertItem.run(item);
+      recordMovement({
+        itemId: info.lastInsertRowid,
+        kind: lev ? 'levantamento' : 'cadastro',
+        delta: item.qty,
+        dDefeito: item.qtyDefeito,
+        dDescarte: item.qtyDescarte,
+        location: item.location,
+        levId: lev?.id ?? null,
+        // a observação digitada no registro vai também para o movimento (aba "Registros do levantamento")
+        note: item.note || 'Cadastro inicial',
+        who: req.user.name,
+        ts: item.now,
+      });
+      return stmts.itemById.get(info.lastInsertRowid);
+    })();
+    res.status(201).json(itemRow(created));
+  })
+);
+
+const dash = (v) => (v === '' || v == null ? '—' : String(v));
+const short = (s) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t ? `"${t.length > 40 ? `${t.slice(0, 39)}…` : t}"` : '—';
+};
+
+/**
+ * Campos do PATCH e como comparar o valor "de partida" que o cliente viu (b.expect) com o do banco.
+ * Se outra pessoa mudou um campo que está sendo salvo (ex.: o /registrar anexou tombos enquanto o
+ * drawer editava os patrimônios), o PATCH volta 409 'alterado' em vez de apagar o que ela gravou.
+ */
+const PATCH_FIELDS = {
+  name: { label: 'Nome', cur: (ex) => ex.name, norm: (v) => String(v ?? '').trim() },
+  category: { label: 'Categoria', cur: (ex) => ex.category, norm: (v) => String(v ?? '').trim() },
+  min: { label: 'Estoque mínimo', cur: (ex) => ex.min, norm: (v) => parseMin(v) },
+  unit: { label: 'Unidade', cur: (ex) => ex.unit, norm: (v) => String(v ?? '') },
+  note: { label: 'Observação', cur: (ex) => ex.note, norm: (v) => String(v ?? '').trim() },
+  conservacao: { label: 'Conservação', cur: (ex) => ex.conservacao, norm: (v) => normalizeName(v ?? '') },
+  location: { label: 'Local', cur: (ex) => ex.location, norm: (v) => String(v ?? '').trim() },
+  patrimonios: { label: 'Patrimônios', cur: (ex) => ex.patrimonios, norm: (v) => cleanPatrimonios(v) },
+  reporFlag: { label: 'Precisa de reposição', cur: (ex) => ex.repor_flag, norm: (v) => parseBool(v) },
+};
+
+function assertNotChangedMeanwhile(ex, b) {
+  const expect = b.expect && typeof b.expect === 'object' ? b.expect : null;
+  if (!expect) return;
+  const campos = Object.keys(PATCH_FIELDS).filter(
+    (k) => k in b && k in expect && PATCH_FIELDS[k].norm(expect[k]) !== PATCH_FIELDS[k].norm(PATCH_FIELDS[k].cur(ex))
+  );
+  if (campos.length) {
+    const labels = campos.map((k) => PATCH_FIELDS[k].label).join(', ');
+    throw new HttpError(409, `Outra pessoa alterou ${labels} deste item enquanto você editava. Confira e salve de novo.`, {
+      code: 'alterado',
+      campos,
+      item: itemRow(ex),
     });
-    return stmts.itemById.get(info.lastInsertRowid);
-  })();
-  res.status(201).json(itemRow(created));
-});
+  }
+}
 
-api.patch('/items/:id', (req, res) => {
-  const existing = stmts.itemById.get(req.params.id);
-  if (!existing) return res.status(404).json({ error: 'Item não encontrado' });
-  const b = req.body ?? {};
-  const name = String(b.name ?? existing.name).trim();
-  if (!name) return res.status(400).json({ error: 'Informe o nome do item' });
-  stmts.updateItem.run({
-    id: existing.id,
-    name,
-    category: String(b.category ?? existing.category).trim() || existing.category,
-    min: 'min' in b ? parseMin(b.min) : existing.min,
-    unit: UNITS.includes(b.unit) ? b.unit : existing.unit,
-    note: 'note' in b ? String(b.note ?? '') : existing.note,
-  });
-  res.json(itemRow(stmts.itemById.get(existing.id)));
-});
+/** Edição cadastral. Grava kind='edicao' com a diferença legível; nada mudou → não grava. */
+api.patch(
+  '/items/:id',
+  h((req, res) => {
+    const b = req.body ?? {};
+    const result = db.transaction(() => {
+      const ex = getItemOr404(req.params.id);
+      assertNotChangedMeanwhile(ex, b);
+      const next = {
+        id: ex.id,
+        name: 'name' in b ? parseText(b.name, 'Nome', 200) : ex.name,
+        category: 'category' in b ? parseText(b.category, 'Categoria', 80) || ex.category : ex.category,
+        min: 'min' in b ? parseMin(b.min) : ex.min,
+        unit: UNITS.includes(b.unit) ? b.unit : ex.unit,
+        note: 'note' in b ? parseNote(b.note) : ex.note,
+        conservacao: parseConservacao(b.conservacao) ?? ex.conservacao,
+        location: 'location' in b ? parseText(b.location, 'Local', 120) : ex.location,
+        patrimonios: 'patrimonios' in b ? parsePatrimoniosText(b.patrimonios) : ex.patrimonios,
+        reporFlag: 'reporFlag' in b ? parseBool(b.reporFlag) : ex.repor_flag,
+        now: Date.now(),
+      };
+      if (!next.name) throw new HttpError(400, 'Informe o nome do item');
+      if (normalizeName(next.name) !== normalizeName(ex.name)) assertNoDuplicate(next.name, ex.id);
 
-api.post('/items/:id/adjust', (req, res) => {
-  const delta = parseIntOr(req.body?.delta, NaN);
-  if (!Number.isFinite(delta)) return res.status(400).json({ error: 'Ajuste inválido' });
-  const note = String(req.body?.note ?? '');
+      const diff = [];
+      if (next.name !== ex.name) diff.push(`Nome: ${ex.name} → ${next.name}`);
+      if (next.category !== ex.category) diff.push(`Categoria: ${ex.category} → ${next.category}`);
+      if (next.unit !== ex.unit) diff.push(`Unidade: ${ex.unit} → ${next.unit}`);
+      if (next.min !== ex.min) diff.push(`Mínimo: ${dash(ex.min)} → ${dash(next.min)}`);
+      if (next.location !== ex.location) diff.push(`Local: ${dash(ex.location)} → ${dash(next.location)}`);
+      if (next.conservacao !== ex.conservacao) {
+        diff.push(`Conservação: ${dash(conservacaoLabel(ex.conservacao))} → ${dash(conservacaoLabel(next.conservacao))}`);
+      }
+      if (next.reporFlag !== ex.repor_flag) diff.push(`Precisa de reposição: ${ex.repor_flag ? 'sim' : 'não'} → ${next.reporFlag ? 'sim' : 'não'}`);
+      if (next.note !== ex.note) diff.push(`Observação: ${short(ex.note)} → ${short(next.note)}`);
+      if (next.patrimonios !== ex.patrimonios) {
+        const a = patrimonioLines(ex.patrimonios).length;
+        const z = patrimonioLines(next.patrimonios).length;
+        diff.push(a === z ? `Patrimônios alterados (${z} ${z === 1 ? 'linha' : 'linhas'})` : `Patrimônios: ${a} → ${z} ${z === 1 ? 'linha' : 'linhas'}`);
+      }
+      if (!diff.length) return { item: ex, movement: null };
 
-  const result = db.transaction(() => {
-    const item = stmts.itemById.get(req.params.id);
-    if (!item) return { status: 404, body: { error: 'Item não encontrado' } };
-    const next = Math.max(0, item.qty + delta);
-    const real = next - item.qty; // clamped at zero, like the prototype
-    if (real !== 0) {
-      const now = Date.now();
-      stmts.adjustQty.run({ id: item.id, qty: next, now });
-      stmts.insertMovement.run({ itemId: item.id, delta: real, note, who: req.user.name, ts: now });
+      stmts.updateItem.run(next);
+      const movement = recordMovement({
+        itemId: ex.id,
+        kind: 'edicao',
+        note: diff.join(' · '),
+        who: req.user.name,
+        ts: next.now,
+      });
+      return { item: stmts.itemById.get(ex.id), movement };
+    })();
+    res.json(itemRow(result.item));
+  })
+);
+
+/** +/− do dia a dia (inalterado): kind='mov', limitado a zero. */
+api.post(
+  '/items/:id/adjust',
+  h((req, res) => {
+    const delta = parseIntOr(req.body?.delta, NaN);
+    if (!Number.isFinite(delta)) throw new HttpError(400, 'Ajuste inválido');
+    const note = parseNote(req.body?.note);
+
+    const body = db.transaction(() => {
+      const item = getItemOr404(req.params.id);
+      const next = Math.max(0, item.qty + delta);
+      const real = next - item.qty; // clamped at zero, like the prototype
+      if (real !== 0) {
+        const now = Date.now();
+        stmts.adjustQty.run({ id: item.id, qty: next, now });
+        recordMovement({ itemId: item.id, kind: 'mov', delta: real, note, who: req.user.name, ts: now });
+      }
+      return { item: itemRow(stmts.itemById.get(item.id)), realDelta: real };
+    })();
+    res.json(body);
+  })
+);
+
+/** Registrar material encontrado: SOMA nas três quantidades. */
+api.post(
+  '/items/:id/registrar',
+  h((req, res) => {
+    const b = req.body ?? {};
+    const uso = parseCount(b.uso, 'Em condições de uso');
+    const defeito = parseCount(b.defeito, 'Com defeito');
+    const descarte = parseCount(b.descarte, 'Para descarte');
+    const location = parseText(b.location, 'Local', 120);
+    const conservacao = parseConservacao(b.conservacao === '' || b.conservacao === null ? undefined : b.conservacao);
+    const patrimonios = parsePatrimoniosText(b.patrimonios);
+    const note = parseNote(b.note);
+    if (uso + defeito + descarte === 0 && !patrimonios) {
+      throw new HttpError(400, 'Informe ao menos uma quantidade (ou os patrimônios)', { code: 'registro_vazio' });
     }
-    return { status: 200, body: { item: itemRow(stmts.itemById.get(item.id)), realDelta: real } };
-  })();
 
-  res.status(result.status).json(result.body);
-});
+    const out = db.transaction(() => {
+      const it = getItemOr404(req.params.id);
+      const lev = openLevantamento();
+      const now = Date.now();
+      db.prepare(
+        `UPDATE items SET qty = qty + @uso, qty_defeito = qty_defeito + @defeito, qty_descarte = qty_descarte + @descarte,
+                          location = @location, conservacao = @conservacao, patrimonios = @patrimonios, updated_at = @now
+         WHERE id = @id`
+      ).run({
+        id: it.id,
+        uso,
+        defeito,
+        descarte,
+        location: it.location || location,
+        conservacao: conservacao ?? it.conservacao,
+        patrimonios: patrimonios ? checkPatrimonios(mergePatrimonios(it.patrimonios, patrimonios)) : it.patrimonios,
+        now,
+      });
+      const movement = recordMovement({
+        itemId: it.id,
+        kind: lev ? 'levantamento' : 'mov',
+        delta: uso,
+        dDefeito: defeito,
+        dDescarte: descarte,
+        location: location || it.location,
+        levId: lev?.id ?? null,
+        note,
+        who: req.user.name,
+        ts: now,
+      });
+      return { item: itemRow(stmts.itemById.get(it.id)), movement };
+    })();
+    res.json(out);
+  })
+);
+
+/**
+ * Define as três quantidades em valores ABSOLUTOS (ex.: 2 mouses quebraram).
+ * b.base = o que o cliente viu ao abrir ({uso, defeito, descarte, conservacao}): se o item mudou
+ * desde então (outro registro, +/−, o zerar do levantamento), volta 409 'alterado' em vez de
+ * sobrescrever o que outra pessoa gravou.
+ */
+api.post(
+  '/items/:id/estado',
+  h((req, res) => {
+    const b = req.body ?? {};
+    const conservacao = parseConservacao(b.conservacao);
+    const note = parseNote(b.note);
+    const out = db.transaction(() => {
+      const it = getItemOr404(req.params.id);
+      const base = b.base && typeof b.base === 'object' ? b.base : null;
+      if (base) {
+        const touchesQty = b.uso !== undefined || b.defeito !== undefined || b.descarte !== undefined;
+        const cur = { uso: it.qty, defeito: it.qty_defeito, descarte: it.qty_descarte };
+        const qtyMoved = touchesQty && Object.keys(cur).some((k) => base[k] !== undefined && Number(base[k]) !== cur[k]);
+        const consMoved =
+          conservacao !== undefined && base.conservacao !== undefined && normalizeName(base.conservacao ?? '') !== it.conservacao;
+        if (qtyMoved || consMoved) {
+          throw new HttpError(409, 'Outra pessoa alterou este item enquanto você editava. Confira os valores e salve de novo.', {
+            code: 'alterado',
+            item: itemRow(it),
+          });
+        }
+      }
+      const uso = b.uso === undefined ? it.qty : parseCount(b.uso, 'Em condições de uso');
+      const defeito = b.defeito === undefined ? it.qty_defeito : parseCount(b.defeito, 'Com defeito');
+      const descarte = b.descarte === undefined ? it.qty_descarte : parseCount(b.descarte, 'Para descarte');
+      const d = { uso: uso - it.qty, defeito: defeito - it.qty_defeito, descarte: descarte - it.qty_descarte };
+      const consChanged = conservacao !== undefined && conservacao !== it.conservacao;
+      if (!d.uso && !d.defeito && !d.descarte && !consChanged) return { item: itemRow(it), movement: null };
+
+      const now = Date.now();
+      stmts.setQuantities.run({ id: it.id, qty: uso, qtyDefeito: defeito, qtyDescarte: descarte, now });
+      const parts = [];
+      if (consChanged) {
+        db.prepare('UPDATE items SET conservacao = ? WHERE id = ?').run(conservacao, it.id);
+        parts.push(`Conservação: ${dash(conservacaoLabel(it.conservacao))} → ${dash(conservacaoLabel(conservacao))}`);
+      }
+      if (note) parts.unshift(note);
+      const movement = recordMovement({
+        itemId: it.id,
+        kind: 'estado',
+        delta: d.uso,
+        dDefeito: d.defeito,
+        dDescarte: d.descarte,
+        location: it.location,
+        note: parts.join(' · '),
+        who: req.user.name,
+        ts: now,
+      });
+      return { item: itemRow(stmts.itemById.get(it.id)), movement };
+    })();
+    res.json(out);
+  })
+);
 
 // ---------- movements ----------
 
 api.get('/movements', (req, res) => {
-  const itemId = req.query.itemId ? parseIntOr(req.query.itemId, -1) : null;
   const clauses = [];
   const params = {};
-  if (itemId != null) {
+  if (req.query.itemId) {
     clauses.push('m.item_id = @itemId');
-    params.itemId = itemId;
+    params.itemId = parseIntOr(req.query.itemId, -1);
+  }
+  if (req.query.levId) {
+    clauses.push('m.lev_id = @levId');
+    params.levId = parseIntOr(req.query.levId, -1);
+  }
+  if (req.query.kind) {
+    clauses.push('m.kind = @kind');
+    params.kind = String(req.query.kind);
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  const rows = db
-    .prepare(
-      `SELECT m.id, m.item_id AS itemId, m.delta, m.note, m.who, m.ts,
-              i.name AS item, i.category, i.unit
-       FROM movements m JOIN items i ON i.id = m.item_id
-       ${where}
-       ORDER BY m.ts DESC, m.id DESC`
-    )
-    .all(params);
-  res.json(rows);
+  res.json(db.prepare(`${MOVEMENT_SELECT} ${where} ORDER BY m.ts DESC, m.id DESC`).all(params));
+});
+
+// ---------- levantamentos ----------
+
+api.get('/levantamentos', (_req, res) => {
+  res.json(stmts.allLevs.all().map(levRow));
+});
+
+api.get('/levantamentos/atual', (_req, res) => {
+  const lev = openLevantamento();
+  res.json({ levantamento: levRow(lev) ?? null, andamento: lev ? andamento(lev.id) : null });
+});
+
+api.post(
+  '/levantamentos',
+  h((req, res) => {
+    const titulo = parseText(req.body?.titulo, 'Título', 120) || defaultTitulo();
+    res.status(201).json(startLevantamento(titulo, req.user.name));
+  })
+);
+
+function getLevOr404(id) {
+  const lev = stmts.levById.get(parseId(id));
+  if (!lev) throw new HttpError(404, 'Levantamento não encontrado');
+  return lev;
+}
+
+api.get(
+  '/levantamentos/:id',
+  h((req, res) => {
+    const lev = getLevOr404(req.params.id);
+    res.json({ levantamento: levRow(lev), andamento: andamento(lev.id) });
+  })
+);
+
+api.post(
+  '/levantamentos/:id/encerrar',
+  h(async (req, res) => {
+    const lev = getLevOr404(req.params.id);
+    res.json(await closeLevantamento(lev.id, req.user.name));
+  })
+);
+
+/**
+ * Aberto: gera ao vivo. Encerrado: serve a planilha congelada; se o arquivo não existe, refaz a
+ * partir do retrato guardado no encerramento (nunca dos dados atuais, que já mudaram).
+ */
+api.get(
+  '/levantamentos/:id/planilha.xlsx',
+  h(async (req, res) => {
+    const lev = getLevOr404(req.params.id);
+    const ts = lev.closed_at ?? Date.now();
+    const filename = downloadName('levantamento', ts);
+    if (lev.closed_at != null) return sendXlsx(res, await closedPlanilhaBuffer(lev, req.user.name), filename);
+    const buf = await planilhaBuffer(collectPlanilha({ levId: lev.id, emitidoPor: req.user.name }));
+    sendXlsx(res, buf, filename);
+  })
+);
+
+// ---------- planilha da posição atual ----------
+
+api.get(
+  '/export/planilha.xlsx',
+  h(async (req, res) => {
+    const buf = await planilhaBuffer(collectPlanilha({ emitidoPor: req.user.name }));
+    sendXlsx(res, buf, downloadName('estoque'));
+  })
+);
+
+// ---------- erros ----------
+
+// eslint-disable-next-line no-unused-vars
+api.use((err, _req, res, _next) => {
+  console.error(err);
+  if (res.headersSent) return;
+  res.status(err.status && err.status < 500 ? err.status : 500).json({ error: 'Erro interno no servidor' });
 });

@@ -3,21 +3,55 @@ export interface User {
   name: string;
 }
 
+/** Senha mínima para novas senhas (a mesma regra do servidor). */
+export const MIN_PASSWORD = 6;
+
+export interface Member {
+  id: number;
+  name: string;
+  createdAt: number;
+}
+
+export type Unit = 'un' | 'm' | 'cx' | 'pct';
+export type Conservacao = '' | 'novo' | 'bom' | 'regular' | 'ruim';
+
 export interface Item {
   id: number;
   name: string;
   category: string;
+  /** em condições de uso (é o que +/−, popover e isLow usam) */
   qty: number;
+  qtyDefeito: number;
+  qtyDescarte: number;
   min: number | null;
   unit: string;
   note: string;
+  conservacao: Conservacao;
+  /** local principal, texto livre */
+  location: string;
+  /** linhas "TOMBO | SN série | obs" separadas por \n */
+  patrimonios: string;
+  /** "precisa de reposição/substituição" marcado à mão */
+  reporFlag: boolean;
+  createdBy: string;
+  createdAt: number;
   updatedAt: number;
 }
+
+export type MovementKind = 'cadastro' | 'mov' | 'levantamento' | 'zerar' | 'estado' | 'edicao';
 
 export interface Movement {
   id: number;
   itemId: number;
+  kind: MovementKind;
+  /** variação de "em uso" */
   delta: number;
+  dDefeito: number;
+  dDescarte: number;
+  /** onde o material foi encontrado/registrado */
+  location: string;
+  /** levantamento aberto no momento do movimento (qualquer kind); fora de levantamento é null */
+  levId: number | null;
   note: string;
   who: string;
   ts: number;
@@ -27,14 +61,373 @@ export interface Movement {
   unit: string;
 }
 
+export interface Unidades {
+  uso: number;
+  defeito: number;
+  descarte: number;
+  total: number;
+}
+
+export interface Grupo extends Unidades {
+  tipos: number;
+  registros: number;
+}
+
+export interface Andamento {
+  /** nº de movimentos kind 'levantamento' */
+  registros: number;
+  /** itens distintos registrados */
+  tipos: number;
+  unidades: Unidades;
+  /** posição atual por categoria (itens com total > 0); `registros` = registros do levantamento na categoria */
+  porCategoria: (Grupo & { categoria: string })[];
+  porLocal: (Grupo & { local: string })[];
+  porPessoa: (Grupo & { who: string })[];
+  /** nº de itens zerados ao iniciar */
+  zerados: number;
+  /** zerados que seguem com total 0 */
+  aindaNaoEncontrados: number;
+  /** posição atual dos itens com total > 0 */
+  estoque: Unidades & { tipos: number };
+  /** 20 registros mais recentes (kind 'levantamento') */
+  ultimos: Movement[];
+}
+
+export interface Resumo {
+  tipos: number;
+  unidades: Unidades;
+  porCategoria: (Unidades & { categoria: string; tipos: number })[];
+  porLocal: (Unidades & { local: string; tipos: number })[];
+  porPessoa: (Grupo & { who: string })[];
+  registros: number;
+  tiposRegistrados: number;
+  zerados: number;
+  naoEncontrados: { id: number; name: string; category: string; antes: number }[];
+}
+
+export interface Lev {
+  id: number;
+  titulo: string;
+  startedAt: number;
+  startedBy: string;
+  closedAt: number | null;
+  closedBy: string | null;
+  aberto: boolean;
+  resumo: Resumo | null;
+  temArquivo: boolean;
+}
+
+export interface LevAtual {
+  levantamento: Lev | null;
+  andamento: Andamento | null;
+}
+
+// ---------- vocabulários (mesma ordem de server/vocab.js) ----------
+
 export const CATEGORIES = [
-  'Cabos e conectores',
+  'Computadores',
+  'Monitores',
   'Periféricos',
-  'Toners e suprimentos',
+  'Cabos e adaptadores',
+  'Ferramentas',
   'Peças e componentes',
+  'Toners e suprimentos',
   'Equipamentos',
+  'Outros',
 ] as const;
+
+/** Categorias em que o campo Patrimônios aparece aberto por padrão. */
+export const PATRIMONIO_CATEGORIES: readonly string[] = ['Computadores', 'Monitores', 'Equipamentos'];
 
 export const UNITS = ['un', 'm', 'cx', 'pct'] as const;
 
+export const CONSERVACAO: { value: Exclude<Conservacao, ''>; label: string; hint: string }[] = [
+  { value: 'novo', label: 'Novo', hint: 'sem uso ou como novo' },
+  { value: 'bom', label: 'Bom', hint: 'funciona, poucas marcas de uso' },
+  { value: 'regular', label: 'Regular', hint: 'funciona, com desgaste visível ou falhas leves' },
+  { value: 'ruim', label: 'Ruim', hint: 'muito desgastado ou danificado; se NÃO funciona, conte em "Com defeito"' },
+];
+
+export const conservacaoLabel = (v: string): string => CONSERVACAO.find((c) => c.value === v)?.label ?? '';
+
+/** Sugestões para autocompletar e padronizar nomes (cada uma traz a categoria). */
+const CATALOGO_POR_CATEGORIA: Record<string, string[]> = {
+  Computadores: ['Desktop', 'Notebook', 'All-in-one', 'Mini PC'],
+  Monitores: ['Monitor 19"', 'Monitor 21,5"', 'Monitor 24"', 'Monitor 27"'],
+  Periféricos: [
+    'Mouse USB',
+    'Mouse sem fio',
+    'Teclado USB ABNT2',
+    'Teclado sem fio',
+    'Kit teclado e mouse sem fio',
+    'Headset',
+    'Webcam',
+    'Caixa de som',
+    'Leitor de código de barras',
+    'Hub USB',
+  ],
+  'Cabos e adaptadores': [
+    'Cabo HDMI',
+    'Cabo VGA',
+    'Cabo DisplayPort',
+    'Cabo DVI',
+    'Cabo de rede (patch cord)',
+    'Cabo de força tripolar',
+    'Cabo USB impressora (A-B)',
+    'Cabo USB-C',
+    'Extensão USB',
+    'Adaptador HDMI → VGA',
+    'Adaptador DisplayPort → HDMI',
+    'Adaptador USB-C → HDMI',
+    'Adaptador de rede USB (USB → RJ45)',
+    'Adaptador de tomada',
+    'Filtro de linha',
+    'Conector RJ45',
+    'Capa para conector RJ45',
+  ],
+  Ferramentas: [
+    'Alicate de crimpagem',
+    'Testador de cabo de rede',
+    'Kit de chaves de precisão',
+    'Chave Phillips',
+    'Chave de fenda',
+    'Alicate de corte',
+    'Multímetro',
+    'Ferro de solda',
+    'Pulseira antiestática',
+    'Ferramenta punch down',
+    'Soprador / ar comprimido',
+    'Lanterna',
+  ],
+  'Peças e componentes': [
+    'Memória RAM DDR4',
+    'Memória RAM DDR3',
+    'SSD SATA',
+    'SSD NVMe',
+    'HD',
+    'Fonte ATX',
+    'Cooler',
+    'Pasta térmica',
+    'Bateria CMOS (CR2032)',
+    'Placa de rede',
+    'Placa de vídeo',
+  ],
+  'Toners e suprimentos': ['Toner', 'Cartucho de tinta', 'Papel A4 (resma)', 'Etiquetas adesivas'],
+  Equipamentos: [
+    'Switch',
+    'Roteador',
+    'Access point',
+    'Nobreak',
+    'Estabilizador',
+    'Impressora',
+    'Scanner',
+    'Projetor',
+    'Telefone IP',
+  ],
+};
+
+export interface CatalogoEntry {
+  name: string;
+  category: string;
+}
+
+export const CATALOGO: CatalogoEntry[] = Object.entries(CATALOGO_POR_CATEGORIA).flatMap(([category, names]) =>
+  names.map((name) => ({ name, category }))
+);
+
+/** Rótulos dos tipos de movimentação. 'mov' vira Entrada/Saída pelo sinal (ver kindLabel). */
+export const KIND_LABEL: Record<MovementKind, string> = {
+  cadastro: 'Cadastro',
+  mov: 'Entrada/Saída',
+  levantamento: 'Levantamento',
+  zerar: 'Zerado p/ levantamento',
+  estado: 'Mudança de situação',
+  edicao: 'Edição',
+};
+
+/** Soma dos três baldes de um movimento (um registro fora do levantamento pode ter só defeito). */
+export const moveSum = (m: Pick<Movement, 'delta'> & Partial<Pick<Movement, 'dDefeito' | 'dDescarte'>>): number =>
+  m.delta + (m.dDefeito ?? 0) + (m.dDescarte ?? 0);
+
+export function kindLabel(m: Pick<Movement, 'kind' | 'delta'> & Partial<Pick<Movement, 'dDefeito' | 'dDescarte'>>): string {
+  if (m.kind === 'mov' || !m.kind) {
+    const sum = moveSum(m);
+    return sum > 0 ? 'Entrada' : sum < 0 ? 'Saída' : 'Ajuste';
+  }
+  return KIND_LABEL[m.kind] ?? m.kind;
+}
+
+// ---------- helpers ----------
+
+export const total = (it: Pick<Item, 'qty' | 'qtyDefeito' | 'qtyDescarte'>): number =>
+  (it.qty ?? 0) + (it.qtyDefeito ?? 0) + (it.qtyDescarte ?? 0);
+
+/** Abaixo do estoque mínimo (só "em condições de uso" conta). */
 export const isLow = (it: Item): boolean => it.min != null && it.qty < it.min;
+
+/** Em falta OU marcado à mão para reposição/substituição. */
+export const needsRepor = (it: Item): boolean => isLow(it) || !!it.reporFlag;
+
+export const hasDefect = (it: Item): boolean => (it.qtyDefeito ?? 0) > 0;
+
+export const toDiscard = (it: Item): boolean => (it.qtyDescarte ?? 0) > 0;
+
+/** Minúsculas, sem acentos, espaços colapsados, trim — MESMO algoritmo de server/normalize.js. */
+export function normalizeName(s: string): string {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export interface Patrimonio {
+  tombo: string;
+  serie: string;
+  obs: string;
+}
+
+/** Linhas não vazias, já aparadas. */
+export function patrimonioLines(text: string): string[] {
+  return String(text ?? '')
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
+/** Chave de comparação de uma linha de patrimônio (mesma de server/normalize.js). */
+const patLineKey = (line: string) =>
+  line
+    .split('|')
+    .map((p) => p.trim().replace(/\s+/g, ' ').toLowerCase())
+    .join('|');
+
+/**
+ * Junta três versões do texto de patrimônios (linha a linha): `base` = de onde a pessoa partiu,
+ * `mine` = o que ela editou, `theirs` = o que está no servidor agora. Mantém as edições dela e as
+ * linhas que outra pessoa anexou nesse meio tempo; uma linha apagada por qualquer um dos lados sai.
+ */
+export function mergePatrimonios3(base: string, mine: string, theirs: string): string {
+  const baseKeys = new Set(patrimonioLines(base).map(patLineKey));
+  const theirLines = patrimonioLines(theirs);
+  const theirKeys = new Set(theirLines.map(patLineKey));
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (line: string) => {
+    const k = patLineKey(line);
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(line);
+  };
+  // minhas linhas, menos as que eu não mexi e a outra pessoa apagou
+  for (const line of patrimonioLines(mine)) {
+    const k = patLineKey(line);
+    if (baseKeys.has(k) && !theirKeys.has(k)) continue;
+    push(line);
+  }
+  // linhas novas do outro lado (que não estavam na base)
+  for (const line of theirLines) if (!baseKeys.has(patLineKey(line))) push(line);
+  return out.join('\n');
+}
+
+/** "TOMBO | SN série | observação" por linha → [{tombo, serie, obs}] (tolerante). */
+export function parsePatrimonios(text: string): Patrimonio[] {
+  return patrimonioLines(text).map((line) => {
+    const p = line.split('|').map((s) => s.trim());
+    return { tombo: p[0] || '', serie: p[1] || '', obs: p.slice(2).join(' | ') };
+  });
+}
+
+/** Chave de comparação de tombo; '' quando não é um tombo de verdade (ex.: "s/plaqueta"). */
+export function tomboKey(tombo: string): string {
+  const k = normalizeName(tombo).replace(/\s+/g, '');
+  return /\d/.test(k) ? k : '';
+}
+
+/**
+ * Avisos de tombos por item (mesma regra da planilha):
+ *  "3 tombos para 4 un" · "tombo 4521 repetido" · "tombo 4521 repetido em Monitor 24"".
+ */
+export function tomboWarnings(items: Item[]): Map<number, string[]> {
+  const owners = new Map<string, { id: number; name: string }[]>();
+  const parsed = new Map<number, Patrimonio[]>();
+  for (const it of items) {
+    const rows = parsePatrimonios(it.patrimonios);
+    parsed.set(it.id, rows);
+    for (const r of rows) {
+      const k = tomboKey(r.tombo);
+      if (!k) continue;
+      const list = owners.get(k) ?? [];
+      list.push({ id: it.id, name: it.name });
+      owners.set(k, list);
+    }
+  }
+  const out = new Map<number, string[]>();
+  for (const it of items) {
+    const rows = parsed.get(it.id) ?? [];
+    const warns: string[] = [];
+    const t = total(it);
+    if (rows.length > 0 && rows.length !== t) {
+      warns.push(`${rows.length} ${rows.length === 1 ? 'tombo' : 'tombos'} para ${t} ${it.unit || 'un'}`);
+    }
+    const done = new Set<string>();
+    for (const r of rows) {
+      const k = tomboKey(r.tombo);
+      if (!k || done.has(k)) continue;
+      done.add(k);
+      const list = owners.get(k) ?? [];
+      const mine = list.filter((o) => o.id === it.id).length;
+      const others = [...new Set(list.filter((o) => o.id !== it.id).map((o) => o.name))];
+      if (mine > 1) warns.push(`tombo ${r.tombo} repetido`);
+      if (others.length) warns.push(`tombo ${r.tombo} repetido em ${others.join(', ')}`);
+    }
+    out.set(it.id, warns);
+  }
+  return out;
+}
+
+/** CATEGORIES na ordem definida, depois as demais categorias do banco (nenhum item fica órfão). */
+export function categoryOptions(items: Pick<Item, 'category'>[]): string[] {
+  const base: string[] = [...CATEGORIES];
+  const extra = [...new Set(items.map((i) => i.category).filter((c) => c && !base.includes(c)))].sort((a, b) =>
+    a.localeCompare(b, 'pt-BR')
+  );
+  return [...base, ...extra];
+}
+
+/** Locais já usados (itens e registros), em ordem alfabética. */
+export function locationOptions(items: Pick<Item, 'location'>[], movements: Pick<Movement, 'location'>[] = []): string[] {
+  const seen = new Map<string, string>();
+  for (const l of [...items.map((i) => i.location), ...movements.map((m) => m.location)]) {
+    const v = (l || '').trim();
+    if (v && !seen.has(normalizeName(v))) seen.set(normalizeName(v), v);
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+
+/** Procura um item pelo nome normalizado (o mesmo critério do 409 'duplicado'). */
+export function findByName(items: Item[], name: string): Item | undefined {
+  const key = normalizeName(name);
+  if (!key) return undefined;
+  return items.find((it) => normalizeName(it.name) === key);
+}
+
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/** Título padrão: "Levantamento de materiais — nov/2026". */
+export const defaultLevTitulo = (d = new Date()): string =>
+  `Levantamento de materiais — ${MESES[d.getMonth()]}/${d.getFullYear()}`;
+
+/** Ordem das categorias: CATEGORIES primeiro, depois as demais em ordem alfabética (igual ao servidor). */
+export function compareCategory(a: string, b: string): number {
+  const base = CATEGORIES as readonly string[];
+  const ia = base.indexOf(a);
+  const ib = base.indexOf(b);
+  if (ia !== -1 || ib !== -1) {
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  }
+  return a.localeCompare(b, 'pt-BR');
+}

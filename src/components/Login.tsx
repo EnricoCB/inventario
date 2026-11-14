@@ -1,14 +1,19 @@
 import { useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import type { User } from '../types';
+import { MIN_PASSWORD } from '../types';
 
 interface Props {
   hasUsers: boolean;
   onLogin: (user: User) => void;
 }
 
+/**
+ * Primeiro acesso (nenhum usuário): cria a primeira conta. Depois disso, o cadastro fica fechado e
+ * as contas novas são criadas em "Membros da equipe", no menu do usuário.
+ */
 export function Login({ hasUsers, onLogin }: Props) {
-  const [mode, setMode] = useState<'login' | 'register'>(hasUsers ? 'login' : 'register');
+  const [firstAccess, setFirstAccess] = useState(!hasUsers);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -18,13 +23,24 @@ export function Login({ hasUsers, onLogin }: Props) {
     e.preventDefault();
     if (busy) return;
     setError('');
+    if (firstAccess && password.length < MIN_PASSWORD) {
+      setError(`A senha deve ter pelo menos ${MIN_PASSWORD} caracteres`);
+      return;
+    }
     setBusy(true);
     try {
-      const { user } =
-        mode === 'login' ? await api.login(name.trim(), password) : await api.register(name.trim(), password);
+      const { user } = firstAccess
+        ? await api.register(name.trim(), password)
+        : await api.login(name.trim(), password);
       onLogin(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao entrar');
+      if (err instanceof ApiError && err.code === 'cadastro_fechado') {
+        // alguém criou o primeiro acesso enquanto esta tela estava aberta
+        setFirstAccess(false);
+        setError('Já existe um usuário cadastrado. Entre com o seu nome e senha.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Erro ao entrar');
+      }
     } finally {
       setBusy(false);
     }
@@ -40,13 +56,17 @@ export function Login({ hasUsers, onLogin }: Props) {
             <div className="login-sub">Controle de estoque do setor de TI</div>
           </div>
         </div>
-        {!hasUsers && (
-          <div className="login-hint">Nenhum usuário cadastrado ainda — crie o primeiro para começar.</div>
+        {firstAccess && (
+          <div className="login-hint">
+            Primeiro acesso: nenhum usuário cadastrado ainda. Crie o seu para começar; os colegas são adicionados
+            depois em Membros da equipe.
+          </div>
         )}
         <div className="login-fields">
           <div>
-            <label className="field-label">Nome</label>
+            <label className="field-label" htmlFor="login-name">Nome</label>
             <input
+              id="login-name"
               autoFocus
               className="field-input"
               value={name}
@@ -56,32 +76,26 @@ export function Login({ hasUsers, onLogin }: Props) {
             />
           </div>
           <div>
-            <label className="field-label">Senha</label>
+            <label className="field-label" htmlFor="login-password">Senha</label>
             <input
+              id="login-password"
               type="password"
               className="field-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'mínimo 4 caracteres' : ''}
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+              placeholder={firstAccess ? `mínimo ${MIN_PASSWORD} caracteres` : ''}
+              autoComplete={firstAccess ? 'new-password' : 'current-password'}
             />
           </div>
         </div>
-        <div className="login-error">{error}</div>
+        <div className="login-error" role="alert">{error}</div>
         <button type="submit" className="login-submit" disabled={busy}>
-          {mode === 'login' ? 'Entrar' : 'Criar conta e entrar'}
+          {firstAccess ? 'Criar conta e entrar' : 'Entrar'}
         </button>
-        {hasUsers && (
-          <button
-            type="button"
-            className="login-toggle"
-            onClick={() => {
-              setMode((m) => (m === 'login' ? 'register' : 'login'));
-              setError('');
-            }}
-          >
-            {mode === 'login' ? 'Criar conta' : 'Já tenho conta — entrar'}
-          </button>
+        {!firstAccess && (
+          <div className="login-foot">
+            Não tem acesso? Peça a alguém da equipe para criar seu acesso em Membros da equipe.
+          </div>
         )}
       </form>
     </div>

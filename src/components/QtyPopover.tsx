@@ -63,6 +63,7 @@ export function QtyPopover({ item, x, y, onConfirm, onClose }: Props) {
         <input
           className="pop-note-input"
           value={note}
+          maxLength={2000}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={onKeyDown}
           placeholder="Observação (opcional)"

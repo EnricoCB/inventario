@@ -7,8 +7,14 @@ import { api } from './routes.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use('/api', api);
+// JSON inválido ou corpo grande demais → resposta JSON (o front lê { error })
+app.use('/api', (err, _req, res, next) => {
+  if (!err || res.headersSent) return next(err);
+  const status = err.status && err.status < 500 ? err.status : 500;
+  res.status(status).json({ error: status === 500 ? 'Erro interno no servidor' : 'Requisição inválida' });
+});
 
 // Em produção, serve o front-end buildado (dist/) com fallback de SPA.
 const dist = path.join(__dirname, '..', 'dist');

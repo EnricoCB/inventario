@@ -1,0 +1,105 @@
+// Acesso ao banco compartilhado pelas rotas, levantamento e planilha.
+import { db } from './db.js';
+
+/** Linha de items → JSON da API (camelCase). */
+export const itemRow = (r) =>
+  r && {
+    id: r.id,
+    name: r.name,
+    category: r.category,
+    qty: r.qty,
+    qtyDefeito: r.qty_defeito,
+    qtyDescarte: r.qty_descarte,
+    min: r.min,
+    unit: r.unit,
+    note: r.note,
+    conservacao: r.conservacao,
+    location: r.location,
+    patrimonios: r.patrimonios,
+    reporFlag: !!r.repor_flag,
+    createdBy: r.created_by,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+
+/** SELECT de movimentações já no formato da API (join com o item). */
+export const MOVEMENT_SELECT = `
+  SELECT m.id, m.item_id AS itemId, m.kind, m.delta, m.d_defeito AS dDefeito, m.d_descarte AS dDescarte,
+         m.location, m.lev_id AS levId, m.note, m.who, m.ts,
+         i.name AS item, i.category, i.unit
+  FROM movements m JOIN items i ON i.id = m.item_id`;
+
+export const levRow = (r) =>
+  r && {
+    id: r.id,
+    titulo: r.titulo,
+    startedAt: r.started_at,
+    startedBy: r.started_by,
+    closedAt: r.closed_at ?? null,
+    closedBy: r.closed_by ?? null,
+    aberto: r.closed_at == null,
+    resumo: parseJson(r.resumo),
+    temArquivo: !!r.arquivo,
+  };
+
+function parseJson(s) {
+  if (!s) return null;
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+
+export const stmts = {
+  itemById: db.prepare('SELECT * FROM items WHERE id = ?'),
+  allItems: db.prepare('SELECT * FROM items'),
+  itemNames: db.prepare('SELECT id, name FROM items'),
+  insertItem: db.prepare(
+    `INSERT INTO items (name, category, qty, qty_defeito, qty_descarte, min, unit, note, conservacao, location,
+                        patrimonios, repor_flag, created_by, updated_at, created_at)
+     VALUES (@name, @category, @qty, @qtyDefeito, @qtyDescarte, @min, @unit, @note, @conservacao, @location,
+             @patrimonios, @reporFlag, @createdBy, @now, @now)`
+  ),
+  updateItem: db.prepare(
+    `UPDATE items SET name = @name, category = @category, min = @min, unit = @unit, note = @note,
+                      conservacao = @conservacao, location = @location, patrimonios = @patrimonios,
+                      repor_flag = @reporFlag, updated_at = @now
+     WHERE id = @id`
+  ),
+  setQuantities: db.prepare(
+    `UPDATE items SET qty = @qty, qty_defeito = @qtyDefeito, qty_descarte = @qtyDescarte, updated_at = @now
+     WHERE id = @id`
+  ),
+  adjustQty: db.prepare('UPDATE items SET qty = @qty, updated_at = @now WHERE id = @id'),
+  insertMovement: db.prepare(
+    `INSERT INTO movements (item_id, kind, delta, d_defeito, d_descarte, location, lev_id, note, who, ts)
+     VALUES (@itemId, @kind, @delta, @dDefeito, @dDescarte, @location, @levId, @note, @who, @ts)`
+  ),
+  movementById: db.prepare(`${MOVEMENT_SELECT} WHERE m.id = ?`),
+  openLev: db.prepare('SELECT * FROM levantamentos WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1'),
+  levById: db.prepare('SELECT * FROM levantamentos WHERE id = ?'),
+  allLevs: db.prepare('SELECT * FROM levantamentos ORDER BY started_at DESC, id DESC'),
+};
+
+export const openLevantamento = () => stmts.openLev.get() ?? null;
+
+/**
+ * Grava uma movimentação e devolve no formato da API.
+ * lev_id = levantamento aberto no momento (NULL se nenhum), a menos que venha explícito.
+ */
+export function recordMovement({ itemId, kind, delta = 0, dDefeito = 0, dDescarte = 0, location = '', levId, note = '', who, ts }) {
+  const info = stmts.insertMovement.run({
+    itemId,
+    kind,
+    delta,
+    dDefeito,
+    dDescarte,
+    location,
+    levId: levId === undefined ? openLevantamento()?.id ?? null : levId,
+    note,
+    who,
+    ts,
+  });
+  return stmts.movementById.get(info.lastInsertRowid);
+}

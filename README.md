@@ -1,8 +1,8 @@
 # Controle de Estoque TI
 
-Aplicação web interna para a equipe do setor de TI controlar o estoque: cadastro de itens,
-quantidade de cada um, entradas e saídas — com relatórios e impressão da lista de faltas
-para a gestora.
+Aplicação web interna para a equipe da SERTI fazer o **levantamento de materiais** (o que existe,
+quantos de cada, em que estado e onde) e, depois, controlar o estoque no dia a dia: entradas e
+saídas, estoque mínimo, reposição, relatórios, impressão da lista de faltas e planilha `.xlsx`.
 
 Implementação do design criado no Claude Design (bundle original em `project/` e transcrito
 em `chats/`).
@@ -11,6 +11,7 @@ em `chats/`).
 
 - **Front-end:** React 18 + TypeScript + Vite (fontes Inter e JetBrains Mono empacotadas — funciona sem internet)
 - **Back-end:** Node.js + Express + SQLite (`better-sqlite3`), sessões por cookie
+- **Planilha:** `exceljs` (JavaScript puro, não compila nada)
 - **Dados compartilhados:** todos os usuários veem o mesmo estoque (banco em `data/estoque.db`)
 
 ## Como rodar
@@ -26,15 +27,113 @@ npm run build
 npm start
 ```
 
-Na primeira vez, o app pede para criar o primeiro usuário (login simples: nome + senha).
-Cada entrada/saída fica registrada no histórico com quem fez.
+No primeiro acesso, o app pede para criar o primeiro usuário (nome + senha de pelo menos
+6 caracteres). Depois disso o auto-cadastro fecha: as contas das outras pessoas são criadas
+por quem já tem acesso, em **Membros da equipe** (menu do usuário). Cada registro fica no
+histórico com o nome de quem fez.
 
 ### Dados de demonstração
 
 ```bash
-npm run seed             # carrega 16 itens de exemplo (só se o banco estiver vazio)
-npm run seed -- --force  # apaga itens/movimentações e recarrega os exemplos
+npm run seed             # carrega 25 itens de exemplo (só se o banco estiver vazio)
+npm run seed -- --force  # apaga movimentações, levantamentos e itens e recarrega os exemplos
 ```
+
+## Atualizar com segurança
+
+1. **Pare o app** (feche a janela do servidor ou tecle `Ctrl+C` nela). No Windows, o `npm install`
+   falha com `EPERM` se o app estiver rodando.
+2. Atualize e reconstrua:
+
+   ```bash
+   git pull
+   npm install
+   npm run build
+   npm start
+   ```
+
+3. Ao iniciar, o servidor atualiza o banco sozinho quando precisa. **Antes** de mexer, ele grava
+   uma cópia completa em `data/estoque-antes-v1-AAAAMMDD-HHmmss.db` (aparece no console:
+   "Backup antes da migração v1: …"). A atualização só roda uma vez; nas próximas partidas nada
+   acontece.
+4. Para voltar ao estado anterior: pare o app, guarde o `data/estoque.db` atual em outro lugar,
+   apague `data/estoque.db-wal` e `data/estoque.db-shm` (se existirem) e renomeie o backup para
+   `data/estoque.db`.
+
+Dica: copie a pasta `data/` inteira (com o app parado) para um pendrive ou rede de vez em quando.
+
+### Avisos esperados do `npm install`
+
+- 5 avisos `npm warn deprecated` (`fstream`, `glob`, `inflight`, `lodash.isequal`, `rimraf`):
+  vêm de dependências internas do `exceljs` e **não são problema**.
+- O resumo pode listar "vulnerabilities" de ferramentas de desenvolvimento (Vite, concurrently)
+  e de dependências do Express. Para um app de rede interna, não é motivo para pânico.
+- **Nunca rode `npm audit fix --force`**: ele troca versões de forma incompatível (por exemplo, o
+  Vite e o `exceljs`, que está fixado em `4.4.0` com o `uuid` forçado em `11.1.1` no
+  `package.json`) e pode quebrar o build ou a planilha.
+
+## Acesso pelo celular
+
+O app roda numa máquina fixa da SERTI e os celulares acessam pela rede interna (Wi-Fi ou cabo da
+mesma rede). Cada pessoa entra com o próprio login.
+
+1. Na máquina do servidor, abra o Prompt de Comando e rode `ipconfig`. Anote o
+   **Endereço IPv4** do adaptador em uso (ex.: `192.168.0.25`).
+2. No celular, abra o navegador em `http://192.168.0.25:3001` (troque pelo IP anotado).
+3. Se não abrir, libere a porta 3001 no Firewall do Windows. Abra o Prompt de Comando **como
+   administrador** e rode:
+
+   ```
+   netsh advfirewall firewall add rule name="Estoque TI" dir=in action=allow protocol=TCP localport=3001
+   ```
+
+4. O IP pode mudar quando a máquina reinicia. Se possível, peça à equipe de rede uma reserva de
+   IP (DHCP) para a máquina do servidor.
+
+O servidor já escuta em todas as interfaces e o login funciona em HTTP. Para usar outra porta,
+defina `PORT` (ex.: `set PORT=8080` antes do `npm start`) e libere essa porta no firewall.
+
+## Como fazer o levantamento
+
+O levantamento conta tudo **do zero**: ao iniciar, as quantidades vão para zero e cada registro
+soma de novo. Os valores anteriores ficam guardados no histórico e aparecem na planilha
+("Antes × contado").
+
+1. **Prepare:** crie o acesso de cada pessoa em *Membros da equipe* e combine nomes curtos de
+   locais (ex.: `SERTI · Almoxarifado · Armário A`, `SERTI · Bancada`,
+   `SERTI · Separados p/ defeito`). Se for contar em lugar sem rede, imprima a folha de
+   levantamento em branco.
+2. **Inicie:** na tela Estoque (ou em Relatórios → Levantamentos), toque em
+   **Iniciar levantamento** e confirme o título.
+3. **Divida:** cada pessoa fica com um local ou com algumas categorias, no próprio celular.
+4. **Registre** cada tipo de material com ele na mão: **Registrar item** → nome (o app sugere
+   nomes padronizados e avisa se o item já existe — aí é só somar), quantos **em condições de
+   uso**, **com defeito** e **para descarte**, o local e, se quiser, a conservação
+   (Novo / Bom / Regular / Ruim) e uma observação (ex.: "2 com scroll falhando").
+   **Salvar e próximo** mantém categoria, local e conservação.
+5. **Computadores e monitores:** um item por modelo (ex.: `Desktop Dell OptiPlex 3080 — i5/8GB/SSD 256`)
+   e, em **Patrimônios**, uma linha por bem: `TOMBO | SN série | observação`
+   (ex.: `4521 | SN 8H2K9 | defeito: não liga`). O app avisa quando o número de tombos não bate
+   com a quantidade ou quando um tombo aparece em dois itens.
+6. **Acompanhe** em *Andamento* (por categoria, local e pessoa). Errou um registro? Abra o item e
+   use **Alterar situação** para corrigir os números.
+7. **Encerre:** **Encerrar** mostra o resumo; ao confirmar, o resumo e a planilha `.xlsx` ficam
+   guardados no servidor (`data/levantamentos/`) e podem ser baixados de novo depois.
+8. **Entregue:** envie a planilha à gestora; a aba **Defeito e descarte** vai para o setor de
+   patrimônio, que preenche classificação, destino e nº do laudo nas listas suspensas.
+
+Durante o levantamento, as entradas e saídas do dia a dia (+/−) continuam funcionando.
+
+## Planilha (.xlsx)
+
+- **Relatórios → Baixar planilha (.xlsx):** posição atual do estoque.
+- **Levantamento → Baixar planilha:** com o levantamento aberto, gera na hora; depois de
+  encerrado, baixa a cópia guardada no encerramento.
+
+Abas: Resumo · Inventário · Defeito e descarte · Reposição · Registros do levantamento ·
+Antes × contado (as duas últimas só na planilha do levantamento). As listas suspensas da aba
+*Defeito e descarte* vêm de `server/vocab.js`: para ajustá-las à norma do órgão, edite o arquivo e
+reinicie o servidor (não precisa de build).
 
 ## Funcionalidades
 
@@ -42,23 +141,31 @@ npm run seed -- --force  # apaga itens/movimentações e recarrega os exemplos
   filtro "Somente em falta", ordenação por nome/categoria/quantidade, botões **+**/**−**
   na linha, popover de ajuste (aceita `+50`, `-5` ou valor absoluto, com observação),
   itens abaixo do mínimo destacados com badge **EM FALTA**
+- **Três quantidades por item:** em condições de uso, com defeito e para descarte, mais
+  conservação, local, patrimônios (tombos) e "precisa de reposição/substituição"
+- **Levantamento:** iniciar, registrar (soma), andamento, encerrar com resumo e planilha guardada
 - **Mobile:** as linhas viram cards compactos com botões grandes para o dedo (< 700px)
-- **Cadastro:** modal "Novo item" com "Salvar e cadastrar outro"
-- **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações
+- **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações (cada edição
+  fica registrada com a diferença)
 - **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,
   saídas por categoria, itens mais movimentados, lista de movimentações
 - **Impressão:** "Solicitação de reposição de estoque" em papel branco com colunas
-  Em estoque / Mínimo / Repor (mín.) e coluna "Qtde sugerida" em branco para preencher
-  à mão — pelo botão nos Relatórios ou pela faixa vermelha do filtro "Somente em falta"
+  Em estoque / Mínimo / Repor (mín.) e coluna "Qtde sugerida" em branco para preencher à mão
+- **Equipe:** membros da equipe, troca e redefinição de senha, nome do setor (padrão "SERTI")
 
 ## Estrutura
 
 ```
-server/   API Express + SQLite (index.js, routes.js, auth.js, db.js, seed.js)
+server/   API Express + SQLite
+          index.js, routes.js, auth.js, db.js (banco e migrações), model.js,
+          levantamento.js, export.js (planilha), normalize.js, vocab.js, seed.js
 src/      Front-end React (components/, App.tsx, styles.css)
 project/  Protótipo original do Claude Design (referência de design)
 chats/    Transcrição da conversa de design (decisões e iterações)
-data/     Banco SQLite (criado em runtime, fora do git)
+data/     Criada em runtime, fora do git:
+            estoque.db                      banco
+            estoque-antes-v1-*.db           backup automático antes da migração
+            levantamentos/*.xlsx            planilhas guardadas no encerramento
 ```
 
 Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`).

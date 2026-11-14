@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+export const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 export const db = new Database(path.join(DATA_DIR, 'estoque.db'));
@@ -49,3 +49,107 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_movements_item ON movements(item_id, ts DESC);
   CREATE INDEX IF NOT EXISTS idx_movements_ts ON movements(ts DESC);
 `);
+
+// ---------- migrações versionadas (PRAGMA user_version) ----------
+
+const hasColumn = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+const addColumn = (table, col, def) => {
+  if (!hasColumn(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+};
+
+const pad = (n) => String(n).padStart(2, '0');
+const stamp = (d = new Date()) =>
+  `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+
+/** Cópia completa do banco antes de migrar (VACUUM INTO não roda dentro de transação). */
+function backupBeforeMigration(version) {
+  const base = `estoque-antes-v${version}-${stamp()}`;
+  let file = path.join(DATA_DIR, `${base}.db`);
+  for (let i = 2; fs.existsSync(file); i++) file = path.join(DATA_DIR, `${base}-${i}.db`);
+  db.prepare('VACUUM INTO ?').run(file);
+  console.log(`Backup antes da migração v${version}: ${file}`);
+  return file;
+}
+
+function migrateV1() {
+  const hasItems = db.prepare('SELECT COUNT(*) AS n FROM items').get().n > 0;
+  if (hasItems) backupBeforeMigration(1);
+
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS levantamentos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        titulo TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        started_by TEXT NOT NULL,
+        closed_at INTEGER,
+        closed_by TEXT,
+        resumo TEXT,
+        arquivo TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS one_open_lev ON levantamentos((1)) WHERE closed_at IS NULL;
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      INSERT OR IGNORE INTO settings (key, value) VALUES ('org_name', 'SERTI');
+    `);
+
+    addColumn('items', 'qty_defeito', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('items', 'qty_descarte', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('items', 'conservacao', "TEXT NOT NULL DEFAULT ''");
+    addColumn('items', 'location', "TEXT NOT NULL DEFAULT ''");
+    addColumn('items', 'patrimonios', "TEXT NOT NULL DEFAULT ''");
+    addColumn('items', 'repor_flag', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('items', 'created_by', "TEXT NOT NULL DEFAULT ''");
+
+    addColumn('movements', 'kind', "TEXT NOT NULL DEFAULT 'mov'");
+    addColumn('movements', 'd_defeito', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('movements', 'd_descarte', 'INTEGER NOT NULL DEFAULT 0');
+    addColumn('movements', 'location', "TEXT NOT NULL DEFAULT ''");
+    addColumn('movements', 'lev_id', 'INTEGER REFERENCES levantamentos(id)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_movements_lev ON movements(lev_id, kind)');
+
+    // dados existentes
+    db.exec(`
+      UPDATE movements SET kind = CASE WHEN note = 'Cadastro inicial' THEN 'cadastro' ELSE 'mov' END;
+      UPDATE items SET category = 'Cabos e adaptadores' WHERE category = 'Cabos e conectores';
+      UPDATE items SET category = 'Monitores' WHERE category = 'Equipamentos' AND name LIKE 'Monitor%';
+      UPDATE items SET created_by = COALESCE(
+        (SELECT m.who FROM movements m WHERE m.item_id = items.id AND m.kind = 'cadastro' ORDER BY m.ts, m.id LIMIT 1),
+        ''
+      ) WHERE created_by = '';
+    `);
+
+    db.pragma('user_version = 1');
+  })();
+  console.log('Banco migrado para a versão 1.');
+}
+
+if (db.pragma('user_version', { simple: true }) < 1) migrateV1();
+
+// Retrato da planilha tirado no encerramento de cada levantamento (JSON). Se o .xlsx congelado
+// não puder ser gravado ou sumir da pasta, a planilha é refeita a partir daqui, e não dos dados
+// atuais. Tabela nova e vazia: CREATE IF NOT EXISTS é idempotente e não mexe em dado existente.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lev_snapshots (
+    lev_id INTEGER PRIMARY KEY REFERENCES levantamentos(id) ON DELETE CASCADE,
+    data TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+`);
+
+// ---------- configurações ----------
+
+export function getSetting(key, fallback = '') {
+  return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? fallback;
+}
+
+export function setSetting(key, value) {
+  db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+  ).run(key, String(value));
+}
+
+export const orgName = () => getSetting('org_name', 'SERTI') || 'SERTI';
