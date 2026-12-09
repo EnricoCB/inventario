@@ -97,6 +97,8 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
   return parts.length ? `?${parts.join('&')}` : '';
 };
 
+export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
+
 export const api = {
   // auth
   me: () => request<{ user: User | null; hasUsers: boolean }>('/auth/me'),
@@ -128,6 +130,13 @@ export const api = {
   estado: (id: number, data: EstadoPayload) =>
     post<{ item: Item; movement: Movement | null }>(`/items/${id}/estado`, data),
 
+  /** Desfaz a última mudança do item (se foi minha, há < 10 min e ninguém mexeu depois). */
+  desfazer: (id: number) =>
+    post<{ item: Item | null; deletedId: number | null; movementId: number | null }>(`/items/${id}/desfazer`),
+  /** Ações em lote: local, categoria, repor (true/false) ou descarte ('defeito' | 'tudo'). */
+  lote: (ids: number[], acao: LoteAcao, valor: string | boolean) =>
+    post<{ items: Item[]; alterados: number }>('/items/lote', { ids, acao, valor }),
+
   // foto (corpo binário JPEG; o aparelho já reduziu a imagem)
   uploadFoto: async (id: number, blob: Blob, tam: 'grande' | 'mini') => {
     const res = await fetch(`/api/items/${id}/foto?tam=${tam}`, {
@@ -149,6 +158,9 @@ export const api = {
   },
   deleteFoto: (id: number) =>
     request<{ item: Item; movement: Movement | null }>(`/items/${id}/foto`, { method: 'DELETE' }),
+
+  /** endereços http://IP:porta do servidor na rede (para os QR das etiquetas) */
+  rede: () => request<{ enderecos: string[] }>('/rede'),
 
   // movimentações
   movements: (filters: { itemId?: number; levId?: number; kind?: MovementKind } = {}) =>

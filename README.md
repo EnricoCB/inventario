@@ -142,6 +142,23 @@ reinicie o servidor (não precisa de build).
 - **Visual:** tema claro por padrão e escuro automático (segue o sistema; dá para fixar em
   *Tema* no menu do usuário). No computador, menu lateral com **Registrar item** sempre à mão; no
   celular e tablet, barra de abas embaixo com o botão **Registrar** no meio, ao alcance do polegar
+- **Desfazer:** depois de um registro, um +/−, uma mudança de situação ou uma ação em lote, o aviso
+  embaixo tem o botão **Desfazer** (vale por 10 minutos, só para quem fez e se ninguém mexeu no item
+  depois). Desfazer um item recém-cadastrado apaga o item
+- **Ver do seu jeito:** lista ou **grade com fotos**; **agrupar por local** (um armário de cada vez,
+  com o total de cada um) ou por categoria. No celular, o botão de filtros abre **Ordenar e filtrar**
+- **Seleção e ações em lote:** botão **Selecionar** (ou segure o dedo num item, no celular) → mudar
+  local, mudar categoria, marcar para reposição, mandar para descarte ou imprimir etiquetas
+- **Ler código:** botão com o ícone de código de barras ao lado da busca → **fotografe** o código de
+  barras, o QR ou o nº de série (ou digite). Acha o item pelos patrimônios. É foto e não câmera ao
+  vivo porque o navegador só libera a câmera ao vivo em HTTPS, e o app roda em `http://IP` na rede
+- **Etiquetas com QR:** em Relatórios (**Etiquetas QR**), no detalhe do item (**Etiqueta**) ou na
+  seleção. Etiqueta de item: o QR abre o item. Etiqueta de local (prateleira/armário): o QR abre o
+  app filtrado no local e o próximo registro já vem com ele. Funciona com a **câmera comum** do
+  celular. Ao imprimir na própria máquina do servidor, o app troca `localhost` pelo IP da rede
+- **Animações:** painéis sobem e descem (arraste para baixo para fechar no celular), o número pula
+  ao apertar −/+, o item alterado pisca de leve, esqueleto enquanto carrega. Quem ativa "reduzir
+  movimento" no celular/computador fica sem animações
 - **Estoque (tela principal):** resumo no topo (tipos de item, unidades por situação, em falta), busca instantânea (atalho `/`), filtro por categoria,
   filtro "Somente em falta", ordenação por nome/categoria/quantidade, botões **+**/**−**
   na linha, popover de ajuste (aceita `+50`, `-5` ou valor absoluto, com observação),

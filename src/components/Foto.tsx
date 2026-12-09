@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useClosing } from './Motion';
 
 /**
  * Botão que abre o seletor de imagem. Sem `capture`: o celular oferece câmera E galeria
@@ -38,7 +39,9 @@ export function FotoPickButton({
 
 /** Foto em tela cheia. Toque/clique ou Esc fecha (sem fechar o drawer de baixo). */
 export function FotoViewer({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+  const closing = useClosing();
   useEffect(() => {
+    if (closing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
@@ -47,9 +50,9 @@ export function FotoViewer({ src, alt, onClose }: { src: string; alt: string; on
     };
     window.addEventListener('keydown', onKey, true); // captura: antes do Esc global do app
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  }, [onClose, closing]);
   return (
-    <div className="foto-viewer" role="dialog" aria-label={`Foto: ${alt}`} onClick={onClose}>
+    <div className={`foto-viewer${closing ? ' closing' : ''}`} role="dialog" aria-label={`Foto: ${alt}`} onClick={onClose}>
       <img src={src} alt={alt} />
       <button type="button" className="foto-viewer-close" aria-label="Fechar foto">✕</button>
     </div>

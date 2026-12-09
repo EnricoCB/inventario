@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { User } from '../types';
 import { Icon } from './Icons';
+import { Sheet } from './Sheet';
+import { ClosingDiv, Exit } from './Motion';
 
 export type View = 'estoque' | 'relatorios';
 export type Theme = 'auto' | 'light' | 'dark';
@@ -146,11 +148,12 @@ export function Header(p: Props) {
         {nav('relatorios', 'Relatórios', 'chart')}
       </nav>
 
+      <Exit show={!!menuPos} ms={140}>
       {menuPos && (
         <>
           <div className="pop-backdrop" onClick={() => setMenuPos(null)} />
-          <div
-            className="user-menu"
+          <ClosingDiv
+            className={`user-menu${menuPos?.up ? ' up' : ''}`}
             role="menu"
             style={menuPos.up ? { left: menuPos.x, bottom: menuPos.y } : { left: menuPos.x, top: menuPos.y }}
           >
@@ -195,9 +198,10 @@ export function Header(p: Props) {
             >
               <Icon name="logout" /> Sair
             </button>
-          </div>
+          </ClosingDiv>
         </>
       )}
+      </Exit>
     </>
   );
 }
@@ -225,8 +229,38 @@ export function PageHeader({
   );
 }
 
-/** Busca, categoria e filtros rápidos da tela Estoque. */
-export function EstoqueToolbar(p: {
+type SortKey = 'name' | 'category' | 'qty';
+type Layout = 'lista' | 'grade';
+type GroupBy = 'nenhum' | 'local' | 'categoria';
+
+const SORTS: [SortKey, 1 | -1, string][] = [
+  ['name', 1, 'Nome (A → Z)'],
+  ['name', -1, 'Nome (Z → A)'],
+  ['qty', 1, 'Quantidade (menor primeiro)'],
+  ['qty', -1, 'Quantidade (maior primeiro)'],
+  ['category', 1, 'Categoria'],
+];
+const GROUPS: [GroupBy, string][] = [
+  ['nenhum', 'Sem agrupar'],
+  ['local', 'Por local'],
+  ['categoria', 'Por categoria'],
+];
+
+export interface ViewProps {
+  layout: Layout;
+  onLayout: (l: Layout) => void;
+  groupBy: GroupBy;
+  onGroupBy: (g: GroupBy) => void;
+  sortKey: SortKey;
+  sortDir: 1 | -1;
+  onSortSet: (k: SortKey, d: 1 | -1) => void;
+  selecting: boolean;
+  onSelecting: (on: boolean) => void;
+  onScan: () => void;
+}
+
+/** Busca, categoria, filtros rápidos e modo de exibição da tela Estoque. */
+export function EstoqueToolbar(p: ViewProps & {
   search: string;
   onSearch: (v: string) => void;
   searchRef: React.RefObject<HTMLInputElement>;
@@ -242,7 +276,9 @@ export function EstoqueToolbar(p: {
   discardCount: number;
   onClearFilters: () => void;
 }) {
+  const [sheet, setSheet] = useState(false);
   const none = !p.lowOnly && !p.stateFilter;
+  const custom = (p.category !== 'Todas' ? 1 : 0) + (p.groupBy !== 'nenhum' ? 1 : 0) + (p.layout !== 'lista' ? 1 : 0);
   return (
     <div className="toolbar">
       <div className="toolbar-row">
@@ -259,8 +295,11 @@ export function EstoqueToolbar(p: {
           />
           <kbd className="search-kbd">/</kbd>
         </label>
+        <button type="button" className="icon-btn" onClick={p.onScan} title="Ler código de barras ou QR (foto)" aria-label="Ler código">
+          <Icon name="scan" />
+        </button>
         <select
-          className="category-select"
+          className="category-select only-desktop-flex"
           value={p.category}
           onChange={(e) => p.onCategory(e.target.value)}
           aria-label="Categoria"
@@ -269,6 +308,37 @@ export function EstoqueToolbar(p: {
             <option key={c} value={c}>{c === 'Todas' ? 'Categorias' : c}</option>
           ))}
         </select>
+        <select
+          className="group-select-ctl only-desktop-flex"
+          value={p.groupBy}
+          onChange={(e) => p.onGroupBy(e.target.value as GroupBy)}
+          aria-label="Agrupar"
+        >
+          {GROUPS.map(([v, l]) => (
+            <option key={v} value={v}>{l}</option>
+          ))}
+        </select>
+        <div className="seg-mini only-desktop-flex" role="group" aria-label="Visualização">
+          <button type="button" className={p.layout === 'lista' ? 'active' : ''} aria-pressed={p.layout === 'lista'} onClick={() => p.onLayout('lista')} title="Lista">
+            <Icon name="list" />
+          </button>
+          <button type="button" className={p.layout === 'grade' ? 'active' : ''} aria-pressed={p.layout === 'grade'} onClick={() => p.onLayout('grade')} title="Grade com fotos">
+            <Icon name="grid" />
+          </button>
+        </div>
+        <button
+          type="button"
+          className={`icon-btn select-btn only-desktop-flex${p.selecting ? ' active' : ''}`}
+          onClick={() => p.onSelecting(!p.selecting)}
+          title="Selecionar vários itens"
+          aria-pressed={p.selecting}
+        >
+          <Icon name="checkSquare" /> <span>Selecionar</span>
+        </button>
+        <button type="button" className="icon-btn only-mobile-flex filters-btn" onClick={() => setSheet(true)} aria-label="Ordenar e filtrar">
+          <Icon name="sliders" />
+          {custom > 0 && <span className="icon-btn-badge">{custom}</span>}
+        </button>
       </div>
       <div className="filter-pills" role="group" aria-label="Filtros">
         <button
@@ -310,6 +380,91 @@ export function EstoqueToolbar(p: {
           Para descarte <span className="state-chip-count">{p.discardCount}</span>
         </button>
       </div>
+      <Exit show={sheet}>{sheet && <FiltersSheet {...p} onClose={() => setSheet(false)} />}</Exit>
     </div>
+  );
+}
+
+/** Celular: painel "Ordenar e filtrar" (como o da Shopify). Muda na hora; "Pronto" só fecha. */
+function FiltersSheet(
+  p: ViewProps & {
+    category: string;
+    onCategory: (v: string) => void;
+    categories: string[];
+    onClearFilters: () => void;
+    onClose: () => void;
+  }
+) {
+  const opt = (active: boolean, label: string, onClick: () => void, key: string) => (
+    <button key={key} type="button" className={`opt-row${active ? ' active' : ''}`} aria-pressed={active} onClick={onClick}>
+      <span>{label}</span>
+      {active && <Icon name="check" />}
+    </button>
+  );
+  return (
+    <Sheet
+      title="Ordenar e filtrar"
+      onClose={p.onClose}
+      escClose
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn-cancel"
+            onClick={() => {
+              p.onClearFilters();
+              p.onGroupBy('nenhum');
+              p.onLayout('lista');
+              p.onSortSet('name', 1);
+            }}
+          >
+            Limpar
+          </button>
+          <div className="sheet-foot-spacer" />
+          <button type="button" className="btn-save" onClick={p.onClose}>Pronto</button>
+        </>
+      }
+    >
+      <div className="opt-sec">
+        <div className="opt-title">Visualização</div>
+        <div className="seg-big">
+          <button type="button" className={p.layout === 'lista' ? 'active' : ''} onClick={() => p.onLayout('lista')}>
+            <Icon name="list" /> Lista
+          </button>
+          <button type="button" className={p.layout === 'grade' ? 'active' : ''} onClick={() => p.onLayout('grade')}>
+            <Icon name="grid" /> Grade com fotos
+          </button>
+        </div>
+      </div>
+      <div className="opt-sec">
+        <div className="opt-title">Ordenar por</div>
+        {SORTS.map(([k, d, l]) => opt(p.sortKey === k && (k === 'category' || p.sortDir === d), l, () => p.onSortSet(k, d), `${k}${d}`))}
+      </div>
+      <div className="opt-sec">
+        <div className="opt-title">Agrupar</div>
+        {GROUPS.map(([g, l]) => opt(p.groupBy === g, l, () => p.onGroupBy(g), g))}
+      </div>
+      <div className="opt-sec">
+        <div className="opt-title">Categoria</div>
+        <select className="field-select" value={p.category} onChange={(e) => p.onCategory(e.target.value)} aria-label="Categoria">
+          {['Todas', ...p.categories].map((c) => (
+            <option key={c} value={c}>{c === 'Todas' ? 'Todas as categorias' : c}</option>
+          ))}
+        </select>
+      </div>
+      <div className="opt-sec">
+        <button
+          type="button"
+          className="btn-secondary opt-select-btn"
+          onClick={() => {
+            p.onSelecting(true);
+            p.onClose();
+          }}
+        >
+          <Icon name="checkSquare" /> Selecionar vários itens
+        </button>
+        <div className="field-hint">Para mudar local, categoria ou mandar para descarte de uma vez. Dica: segure o dedo num item.</div>
+      </div>
+    </Sheet>
   );
 }

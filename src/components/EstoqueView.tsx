@@ -1,11 +1,14 @@
+import { useMemo, useRef } from 'react';
 import type { Item } from '../types';
 import { fotoUrl } from '../api';
-import { hasDefect, isLow, needsRepor, toDiscard } from '../types';
+import { compareCategory, hasDefect, isLow, needsRepor, toDiscard, total } from '../types';
 import { fmtDate } from '../format';
 import { Icon, categoryIcon } from './Icons';
 
 export type SortKey = 'name' | 'category' | 'qty';
 export type StateFilter = 'defeito' | 'descarte' | null;
+export type Layout = 'lista' | 'grade';
+export type GroupBy = 'nenhum' | 'local' | 'categoria';
 
 interface Props {
   rows: Item[];
@@ -32,6 +35,17 @@ interface Props {
   onDec: (item: Item) => void;
   onOpenPop: (item: Item, e: React.MouseEvent<HTMLButtonElement>) => void;
   onOpenDrawer: (item: Item) => void;
+  layout: Layout;
+  groupBy: GroupBy;
+  /** modo seleção (ações em lote): tocar no item marca/desmarca em vez de abrir */
+  selecting: boolean;
+  selected: Set<number>;
+  onToggleSelect: (id: number) => void;
+  onSelectMany: (ids: number[], on: boolean) => void;
+  /** itens que acabaram de mudar (destaque rápido) */
+  flash: Map<number, number>;
+  /** celular: segurar o dedo num item entra no modo seleção */
+  onLongPress: (item: Item) => void;
 }
 
 /** EM FALTA · REPOR · DEFEITO n · DESCARTE n */
@@ -119,8 +133,76 @@ export function EstoqueSummary({
   );
 }
 
+const SEM_LOCAL = 'Sem local';
+
+interface Group {
+  key: string;
+  title: string;
+  rows: Item[];
+  unidades: number;
+}
+
+function groupRows(rows: Item[], by: GroupBy): Group[] {
+  if (by === 'nenhum') return [{ key: '*', title: '', rows, unidades: 0 }];
+  const map = new Map<string, Item[]>();
+  for (const it of rows) {
+    const k = by === 'local' ? it.location.trim() || SEM_LOCAL : it.category;
+    if (!map.has(k)) map.set(k, []);
+    map.get(k)!.push(it);
+  }
+  const keys = [...map.keys()].sort((a, b) =>
+    by === 'categoria'
+      ? compareCategory(a, b)
+      : a === SEM_LOCAL
+        ? 1
+        : b === SEM_LOCAL
+          ? -1
+          : a.localeCompare(b, 'pt-BR', { numeric: true })
+  );
+  return keys.map((k) => {
+    const rs = map.get(k)!;
+    return { key: k, title: k, rows: rs, unidades: rs.reduce((n, it) => n + total(it), 0) };
+  });
+}
+
+/** segurar ~0,5 s sem arrastar */
+function useLongPress(cb: (it: Item) => void) {
+  const t = useRef<ReturnType<typeof setTimeout>>();
+  const fired = useRef(false);
+  const start = useRef<[number, number]>([0, 0]);
+  return (it: Item) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      fired.current = false;
+      start.current = [e.clientX, e.clientY];
+      clearTimeout(t.current);
+      t.current = setTimeout(() => {
+        fired.current = true;
+        cb(it);
+      }, 500);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (Math.abs(e.clientX - start.current[0]) + Math.abs(e.clientY - start.current[1]) > 10) clearTimeout(t.current);
+    },
+    onPointerUp: () => clearTimeout(t.current),
+    onPointerCancel: () => clearTimeout(t.current),
+    onContextMenu: (e: React.MouseEvent) => {
+      if (fired.current) e.preventDefault();
+    },
+    /** o clique que vem depois do toque longo não abre o item */
+    onClickCapture: (e: React.MouseEvent) => {
+      if (fired.current) {
+        e.stopPropagation();
+        e.preventDefault();
+        fired.current = false;
+      }
+    },
+  });
+}
+
 export function EstoqueView(p: Props) {
+  const longPress = useLongPress(p.onLongPress);
   const arrow = (k: SortKey) => (p.sortKey === k ? (p.sortDir === 1 ? ' ↑' : ' ↓') : '');
+  const groups = useMemo(() => groupRows(p.rows, p.groupBy), [p.rows, p.groupBy]);
 
   const lowBar = p.showLowBar && (
     <div className="low-bar">
@@ -172,44 +254,164 @@ export function EstoqueView(p: Props) {
     );
   }
 
+  /** tocar no item: abre o detalhe, ou marca/desmarca no modo seleção */
+  const open = (it: Item) => (p.selecting ? p.onToggleSelect(it.id) : p.onOpenDrawer(it));
+  const cls = (base: string, it: Item) =>
+    `${base}${needsRepor(it) ? ' low' : ''}${p.selected.has(it.id) ? ' selected' : ''}${p.flash.has(it.id) ? ' flash' : ''}`;
+  const check = (it: Item) =>
+    p.selecting && (
+      <span className={`sel-check${p.selected.has(it.id) ? ' on' : ''}`} aria-hidden="true">
+        {p.selected.has(it.id) && <Icon name="check" size={14} />}
+      </span>
+    );
+
+  const groupHead = (g: Group, inTable = false) => {
+    if (p.groupBy === 'nenhum') return null;
+    const ids = g.rows.map((it) => it.id);
+    const all = p.selecting && ids.every((id) => p.selected.has(id));
+    return (
+      <div className={`group-head${inTable ? ' in-table' : ''}`} key={`h-${g.key}`}>
+        <Icon name={p.groupBy === 'local' ? 'pin' : categoryIcon(g.key)} size={16} />
+        <span className="group-title">{g.title}</span>
+        <span className="group-meta">
+          {g.rows.length} {g.rows.length === 1 ? 'tipo' : 'tipos'} · {g.unidades.toLocaleString('pt-BR')}{' '}
+          {g.unidades === 1 ? 'unidade' : 'unidades'}
+        </span>
+        {p.selecting && (
+          <button type="button" className="group-select" onClick={() => p.onSelectMany(ids, !all)}>
+            {all ? 'Desmarcar' : 'Marcar todos'}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const qtyPill = (it: Item, low: boolean) => (
+    <div className="qty-pill">
+      <button className="card-step" aria-label={`−1 ${it.name}`} onClick={() => p.onDec(it)}>−</button>
+      <button className={`card-qty${low ? ' low' : ''}`} onClick={(e) => p.onOpenPop(it, e)}>
+        <span key={`${it.id}-${it.qty}`} className="qty-num">{it.qty}</span>
+        <span className="qty-unit">{it.unit}</span>
+      </button>
+      <button className="card-step" aria-label={`+1 ${it.name}`} onClick={() => p.onInc(it)}>+</button>
+    </div>
+  );
+
+  const card = (it: Item) => {
+    const low = isLow(it);
+    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
+    const meta = [p.groupBy === 'categoria' ? '' : it.category, p.groupBy === 'local' ? '' : it.location, it.min == null ? '' : `mín. ${it.min}`]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <div key={it.id} className={cls('card', it)} {...(p.selecting ? {} : longPress(it))}>
+        <button type="button" className="card-thumb-btn" onClick={() => open(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
+          <ItemThumb item={it} className="card-foto" />
+          {check(it)}
+        </button>
+        <div className="card-info" onClick={() => open(it)}>
+          <div className="card-name" title={it.name}>{it.name}</div>
+          {meta && <div className="card-meta">{meta}</div>}
+        </div>
+        <div className="card-foot">
+          <div className="card-badges">{flag && <ItemBadges item={it} />}</div>
+          {!p.selecting && qtyPill(it, low)}
+        </div>
+      </div>
+    );
+  };
+
+  const tile = (it: Item) => {
+    const low = isLow(it);
+    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
+    return (
+      <div key={it.id} className={cls('tile', it)} {...(p.selecting ? {} : longPress(it))}>
+        <button type="button" className="tile-photo" onClick={() => open(it)} aria-label={`Abrir ${it.name}`}>
+          {it.fotoTs != null ? (
+            <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
+          ) : (
+            <Icon name={categoryIcon(it.category)} size={34} />
+          )}
+          {check(it)}
+          {flag && (
+            <span className="tile-badges">
+              <ItemBadges item={it} />
+            </span>
+          )}
+        </button>
+        <div className="tile-body" onClick={() => open(it)}>
+          <div className="tile-name" title={it.name}>{it.name}</div>
+          <div className="tile-meta">{p.groupBy === 'local' ? it.category : it.location || it.category}</div>
+        </div>
+        {!p.selecting && <div className="tile-foot">{qtyPill(it, low)}</div>}
+      </div>
+    );
+  };
+
+  if (p.layout === 'grade') {
+    return (
+      <>
+        {lowBar}
+        {groups.map((g) => (
+          <section key={g.key} className="group">
+            {groupHead(g)}
+            <div className="tiles">{g.rows.map(tile)}</div>
+          </section>
+        ))}
+      </>
+    );
+  }
+
   if (p.isMobile) {
     return (
       <>
         {lowBar}
-        <div className="cards">
-          {p.rows.map((it) => {
-            const low = isLow(it);
-            const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
-            const meta = [it.category, it.location, it.min == null ? '' : `mín. ${it.min}`]
-              .filter(Boolean)
-              .join(' · ');
-            return (
-              <div key={it.id} className={`card${needsRepor(it) ? ' low' : ''}`}>
-                <button type="button" className="card-thumb-btn" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
-                  <ItemThumb item={it} className="card-foto" />
-                </button>
-                <div className="card-info" onClick={() => p.onOpenDrawer(it)}>
-                  <div className="card-name" title={it.name}>{it.name}</div>
-                  <div className="card-meta">{meta}</div>
-                </div>
-                <div className="card-foot">
-                  <div className="card-badges">{flag && <ItemBadges item={it} />}</div>
-                  <div className="qty-pill">
-                    <button className="card-step" aria-label={`−1 ${it.name}`} onClick={() => p.onDec(it)}>−</button>
-                    <button className={`card-qty${low ? ' low' : ''}`} onClick={(e) => p.onOpenPop(it, e)}>
-                      {it.qty}
-                      <span className="qty-unit">{it.unit}</span>
-                    </button>
-                    <button className="card-step" aria-label={`+1 ${it.name}`} onClick={() => p.onInc(it)}>+</button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        {groups.map((g) => (
+          <section key={g.key} className="group">
+            {groupHead(g)}
+            <div className="cards">{g.rows.map(card)}</div>
+          </section>
+        ))}
       </>
     );
   }
+
+  const row = (it: Item) => {
+    const low = isLow(it);
+    return (
+      <div key={it.id} className={cls('table-row', it)}>
+        <div className="cell-name">
+          <button type="button" className="row-thumb-btn" onClick={() => open(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
+            <ItemThumb item={it} className="row-foto" />
+            {check(it)}
+          </button>
+          <div className="name-stack">
+            <button className="item-name-btn" onClick={() => open(it)}>{it.name}</button>
+            <ItemBadges item={it} />
+          </div>
+        </div>
+        <div className="cell-category">
+          <div className="cell-category-name">{it.category}</div>
+          {it.location && <div className="cell-location" title={it.location}>{it.location}</div>}
+        </div>
+        <div className="cell-qty">
+          <button className="qty-step" title="−1" onClick={() => p.onDec(it)} disabled={p.selecting}>−</button>
+          <button
+            className={`qty-value${low ? ' low' : ''}`}
+            title="Ajustar quantidade em condições de uso"
+            onClick={(e) => p.onOpenPop(it, e)}
+            disabled={p.selecting}
+          >
+            <span key={`${it.id}-${it.qty}`} className="qty-num">{it.qty}</span>
+            <span className="qty-unit">{it.unit}</span>
+          </button>
+          <button className="qty-step" title="+1" onClick={() => p.onInc(it)} disabled={p.selecting}>+</button>
+        </div>
+        <div className="cell-min">{it.min == null ? '—' : it.min}</div>
+        <div className="cell-updated">{fmtDate(it.updatedAt)}</div>
+      </div>
+    );
+  };
 
   return (
     <>
@@ -224,41 +426,38 @@ export function EstoqueView(p: Props) {
           <div className="th-right">Mín.</div>
           <div className="th-right">Atualizado</div>
         </div>
-        {p.rows.map((it) => {
-          const low = isLow(it);
-          return (
-            <div key={it.id} className={`table-row${needsRepor(it) ? ' low' : ''}`}>
-              <div className="cell-name">
-                <button type="button" className="row-thumb-btn" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
-                  <ItemThumb item={it} className="row-foto" />
-                </button>
-                <div className="name-stack">
-                  <button className="item-name-btn" onClick={() => p.onOpenDrawer(it)}>{it.name}</button>
-                  <ItemBadges item={it} />
-                </div>
-              </div>
-              <div className="cell-category">
-                <div className="cell-category-name">{it.category}</div>
-                {it.location && <div className="cell-location" title={it.location}>{it.location}</div>}
-              </div>
-              <div className="cell-qty">
-                <button className="qty-step" title="−1" onClick={() => p.onDec(it)}>−</button>
-                <button
-                  className={`qty-value${low ? ' low' : ''}`}
-                  title="Ajustar quantidade em condições de uso"
-                  onClick={(e) => p.onOpenPop(it, e)}
-                >
-                  {it.qty}
-                  <span className="qty-unit">{it.unit}</span>
-                </button>
-                <button className="qty-step" title="+1" onClick={() => p.onInc(it)}>+</button>
-              </div>
-              <div className="cell-min">{it.min == null ? '—' : it.min}</div>
-              <div className="cell-updated">{fmtDate(it.updatedAt)}</div>
-            </div>
-          );
-        })}
+        {groups.map((g) => [groupHead(g, true), ...g.rows.map(row)])}
       </div>
     </>
+  );
+}
+
+/** Esqueleto enquanto a lista carrega (em vez de "Carregando…" ou da tela vazia piscando). */
+export function EstoqueSkeleton({ isMobile }: { isMobile: boolean }) {
+  return (
+    <div className="skeleton" aria-busy="true" aria-label="Carregando itens">
+      <div className="summary">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className={`summary-card sk-card${i === 1 ? ' wide' : i === 0 ? ' summary-tipos' : ' summary-low'}`}>
+            <span className="sk sk-line w40" />
+            <span className="sk sk-line w25 tall" />
+            <span className="sk sk-line w70" />
+          </div>
+        ))}
+      </div>
+      <div className="sk sk-search" />
+      <div className={isMobile ? 'cards' : 'table'}>
+        {Array.from({ length: 8 }, (_, i) => (
+          <div key={i} className="sk-row">
+            <span className="sk sk-thumb" />
+            <span className="sk-col">
+              <span className="sk sk-line" style={{ width: `${45 + ((i * 37) % 35)}%` }} />
+              <span className="sk sk-line w40 thin" />
+            </span>
+            <span className="sk sk-pill" />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

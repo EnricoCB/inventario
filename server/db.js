@@ -146,6 +146,16 @@ addColumn('items', 'foto_ts', 'INTEGER');
 export const FOTOS_DIR = path.join(DATA_DIR, 'fotos');
 fs.mkdirSync(FOTOS_DIR, { recursive: true });
 
+// "Desfazer": retrato do item ANTES de cada mudança de quantidade (registro, +/−, alterar situação,
+// ações em lote). O desfazer devolve exatamente esses campos e apaga o movimento. Guardado por 1 dia.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS undo_snap (
+    movement_id INTEGER PRIMARY KEY REFERENCES movements(id) ON DELETE CASCADE,
+    item_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+`);
+
 // ---------- configurações ----------
 
 export function getSetting(key, fallback = '') {

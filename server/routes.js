@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, { Router } from 'express';
 import { db, getSetting, setSetting, FOTOS_DIR } from './db.js';
@@ -13,7 +14,7 @@ import {
   clearSessionCookie,
   requireAuth,
 } from './auth.js';
-import { stmts, itemRow, levRow, MOVEMENT_SELECT, openLevantamento, recordMovement } from './model.js';
+import { stmts, itemRow, levRow, MOVEMENT_SELECT, openLevantamento, recordMovement, saveUndo, undoStmts, UNDO_MS } from './model.js';
 import { normalizeName, cleanPatrimonios, mergePatrimonios, patrimonioLines } from './normalize.js';
 import { UNITS, CONSERVACAO_VALUES, conservacaoLabel } from './vocab.js';
 import {
@@ -455,7 +456,8 @@ api.post(
       if (real !== 0) {
         const now = Date.now();
         stmts.adjustQty.run({ id: item.id, qty: next, now });
-        recordMovement({ itemId: item.id, kind: 'mov', delta: real, note, who: req.user.name, ts: now });
+        const mv = recordMovement({ itemId: item.id, kind: 'mov', delta: real, note, who: req.user.name, ts: now });
+        saveUndo(mv.id, item);
       }
       return { item: itemRow(stmts.itemById.get(item.id)), realDelta: real };
     })();
@@ -509,6 +511,7 @@ api.post(
         who: req.user.name,
         ts: now,
       });
+      saveUndo(movement.id, it);
       return { item: itemRow(stmts.itemById.get(it.id)), movement };
     })();
     res.json(out);
@@ -569,9 +572,108 @@ api.post(
         who: req.user.name,
         ts: now,
       });
+      saveUndo(movement.id, it);
       return { item: itemRow(stmts.itemById.get(it.id)), movement };
     })();
     res.json(out);
+  })
+);
+
+/**
+ * Ações em lote: { ids: [...], acao, valor }
+ *   local     → valor = novo local          categoria → valor = nova categoria
+ *   repor     → valor = true/false          descarte  → valor = 'defeito' (defeito → descarte) | 'tudo'
+ * Cada item ganha seu movimento (com retrato para o Desfazer). Itens sem mudança são pulados.
+ */
+const LOTE_ACOES = ['local', 'categoria', 'repor', 'descarte'];
+api.post(
+  '/items/lote',
+  h((req, res) => {
+    const b = req.body ?? {};
+    const acao = String(b.acao ?? '');
+    if (!LOTE_ACOES.includes(acao)) throw new HttpError(400, 'Ação inválida', { code: 'acao_invalida' });
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map((x) => Number.parseInt(x, 10)).filter((n) => n > 0))] : [];
+    if (!ids.length) throw new HttpError(400, 'Selecione ao menos um item', { code: 'sem_itens' });
+    if (ids.length > 2000) throw new HttpError(400, 'Itens demais de uma vez');
+    let valor;
+    if (acao === 'local') valor = parseText(b.valor, 'Local', 120);
+    if (acao === 'categoria') {
+      valor = parseText(b.valor, 'Categoria', 80);
+      if (!valor) throw new HttpError(400, 'Escolha a categoria');
+    }
+    if (acao === 'repor') valor = parseBool(b.valor);
+    if (acao === 'descarte') valor = b.valor === 'tudo' ? 'tudo' : 'defeito';
+
+    const out = db.transaction(() => {
+      const now = Date.now();
+      const changed = [];
+      for (const id of ids) {
+        const it = stmts.itemById.get(id);
+        if (!it) continue;
+        let movement = null;
+        if (acao === 'descarte') {
+          const move = it.qty_defeito + (valor === 'tudo' ? it.qty : 0);
+          if (!move) continue;
+          const qty = valor === 'tudo' ? 0 : it.qty;
+          stmts.setQuantities.run({ id, qty, qtyDefeito: 0, qtyDescarte: it.qty_descarte + move, now });
+          movement = recordMovement({
+            itemId: id, kind: 'estado', delta: qty - it.qty, dDefeito: -it.qty_defeito, dDescarte: move,
+            location: it.location, note: valor === 'tudo' ? 'Lote: tudo para descarte' : 'Lote: defeito para descarte',
+            who: req.user.name, ts: now,
+          });
+        } else {
+          const col = { local: 'location', categoria: 'category', repor: 'repor_flag' }[acao];
+          if (it[col] === valor) continue;
+          db.prepare(`UPDATE items SET ${col} = ?, updated_at = ? WHERE id = ?`).run(valor, now, id);
+          const label = { local: 'Local', categoria: 'Categoria', repor: 'Precisa de reposição' }[acao];
+          const fmt = (v) => (acao === 'repor' ? (v ? 'sim' : 'não') : dash(v));
+          movement = recordMovement({
+            itemId: id, kind: 'edicao', note: `Lote · ${label}: ${fmt(it[col])} → ${fmt(valor)}`, who: req.user.name, ts: now,
+          });
+        }
+        saveUndo(movement.id, it);
+        changed.push(itemRow(stmts.itemById.get(id)));
+      }
+      return changed;
+    })();
+    res.json({ items: out, alterados: out.length });
+  })
+);
+
+/**
+ * Desfaz a última mudança do item, se foi feita por quem pede e há menos de 10 minutos:
+ * - item recém-cadastrado (o primeiro movimento é o último): apaga o item (e a foto);
+ * - registro, +/−, alterar situação, lote: devolve os campos como estavam e apaga o movimento.
+ * Se outra pessoa mexeu no item depois, recusa (409) em vez de desfazer por cima.
+ */
+api.post(
+  '/items/:id/desfazer',
+  h((req, res) => {
+    const out = db.transaction(() => {
+      const it = getItemOr404(req.params.id);
+      const last = undoStmts.lastMove.get(it.id);
+      if (!last) throw new HttpError(409, 'Nada para desfazer neste item', { code: 'nada_para_desfazer' });
+      if (last.who !== req.user.name) {
+        throw new HttpError(409, `Não dá para desfazer: ${last.who} mexeu neste item depois`, { code: 'alterado' });
+      }
+      if (Date.now() - last.ts > UNDO_MS) {
+        throw new HttpError(409, 'Passou o tempo para desfazer (10 min). Use "Alterar situação".', { code: 'expirado' });
+      }
+      const first = undoStmts.firstMoveId.get(it.id).id === last.id;
+      if (first && (last.kind === 'cadastro' || last.kind === 'levantamento')) {
+        undoStmts.deleteItem.run(it.id); // movimentos vão junto (ON DELETE CASCADE)
+        return { item: null, deletedId: it.id, fotoTs: it.foto_ts };
+      }
+      const snap = undoStmts.snap.get(last.id);
+      if (!snap) throw new HttpError(409, 'Esta mudança não pode ser desfeita', { code: 'nao_desfazivel' });
+      undoStmts.restore.run({ ...JSON.parse(snap.item_json), id: it.id, now: Date.now() });
+      undoStmts.deleteMove.run(last.id);
+      return { item: itemRow(stmts.itemById.get(it.id)), deletedId: null, movementId: last.id };
+    })();
+    if (out.deletedId != null && out.fotoTs != null) {
+      for (const tam of ['grande', 'mini']) fs.rmSync(fotoFile(out.deletedId, tam), { force: true });
+    }
+    res.json({ item: out.item, deletedId: out.deletedId, movementId: out.movementId ?? null });
   })
 );
 
@@ -718,6 +820,22 @@ api.delete(
     res.json(body);
   })
 );
+
+// ---------- rede (endereço que vai nos QR das etiquetas) ----------
+// Quem imprime na máquina do servidor abre o app em localhost, mas o QR precisa do IP da rede.
+api.get('/rede', (req, res) => {
+  const port = req.socket.localPort;
+  const ips = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list ?? []) {
+      if (a.family === 'IPv4' && !a.internal) ips.push(a.address);
+    }
+  }
+  // redes privadas (192.168, 10., 172.16–31) primeiro
+  const priv = (ip) => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+  ips.sort((a, b) => Number(priv(b)) - Number(priv(a)));
+  res.json({ enderecos: ips.map((ip) => `http://${ip}:${port}`) });
+});
 
 // ---------- planilha da posição atual ----------
 

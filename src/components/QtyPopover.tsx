@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Item } from '../types';
+import { useClosing } from './Motion';
 
 interface Props {
   item: Item;
@@ -19,6 +20,7 @@ function parseValue(value: string, qty: number): { delta: number; next: number }
 }
 
 export function QtyPopover({ item, x, y, onConfirm, onClose }: Props) {
+  const closing = useClosing();
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
 
@@ -48,7 +50,7 @@ export function QtyPopover({ item, x, y, onConfirm, onClose }: Props) {
   return (
     <>
       <div className="pop-backdrop" onClick={onClose} />
-      <div className="popover" style={{ left: x, top: y }}>
+      <div className={`popover${closing ? ' closing' : ''}`} style={{ left: x, top: y }}>
         <div className="pop-label">Ajustar quantidade</div>
         <div className="pop-name">{item.name}</div>
         <input

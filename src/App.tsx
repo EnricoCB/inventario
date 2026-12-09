@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, downloads } from './api';
-import type { EstadoPayload, ItemPatch } from './api';
+import type { EstadoPayload, ItemPatch, LoteAcao } from './api';
 import type { Item, Lev, LevAtual, Movement, User } from './types';
 import {
   categoryOptions,
@@ -16,7 +16,12 @@ import { triggerDownload } from './lev';
 import { FotoError, prepararFoto } from './foto';
 import { EstoqueToolbar, Header, PageHeader, type View } from './components/Header';
 import { Icon } from './components/Icons';
-import { EstoqueSummary, EstoqueView, type SortKey, type StateFilter } from './components/EstoqueView';
+import { EstoqueSkeleton, EstoqueSummary, EstoqueView, type GroupBy, type Layout, type SortKey, type StateFilter } from './components/EstoqueView';
+import { BulkBar } from './components/BulkBar';
+import { ScanSheet } from './components/ScanSheet';
+import { EtiquetasPrint, EtiquetasSheet, type EtiquetasJob } from './components/Etiquetas';
+import { lerLinkDoApp } from './codigos';
+import { Exit, useClosing } from './components/Motion';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
 import { QtyPopover } from './components/QtyPopover';
 import { RegistrarSheet, type RegistroRequest, type RegistroResult } from './components/RegistrarSheet';
@@ -31,6 +36,25 @@ import { MembrosModal, NomeSetorModal, TrocarSenhaModal } from './components/Tea
 
 const POLL_MS = 20_000;
 const LS_LAST_LOCATION = 'estoque.ultimoLocal';
+const LS_LAYOUT = 'estoque.visualizacao';
+const LS_GROUP = 'estoque.agrupar';
+
+type ToastAction = { label: string; run: () => void };
+type ToastState = { msg: string; action?: ToastAction; key: number };
+
+function ToastView({ t }: { t: ToastState }) {
+  const closing = useClosing();
+  return (
+    <div className={`toast${t.action ? ' has-action' : ''}${closing ? ' closing' : ''}`} role="status">
+      <span className="toast-msg">{t.msg}</span>
+      {t.action && (
+        <button type="button" className="toast-action" onClick={t.action.run}>
+          {t.action.label}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 699px)').matches);
@@ -103,6 +127,20 @@ export default function App() {
   const [stateFilter, setStateFilter] = useState<StateFilter>(null);
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<1 | -1>(1);
+  const [layout, setLayoutState] = useState<Layout>(() => (readLS(LS_LAYOUT) === 'grade' ? 'grade' : 'lista'));
+  const [groupBy, setGroupByState] = useState<GroupBy>(() => {
+    const v = readLS(LS_GROUP);
+    return v === 'local' || v === 'categoria' ? v : 'nenhum';
+  });
+  const [selecting, setSelectingState] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
+  const [flash, setFlash] = useState<Map<number, number>>(() => new Map());
+  const [scanOpen, setScanOpen] = useState(false);
+  /** a primeira carga de itens já chegou (antes disso: esqueleto da lista) */
+  const [loaded, setLoaded] = useState(false);
+  /** painel de etiquetas: itens pré-escolhidos ([] = lista atual) */
+  const [etqOpen, setEtqOpen] = useState<Item[] | null>(null);
+  const [etqJob, setEtqJob] = useState<EtiquetasJob | null>(null);
   const [reportPeriod, setReportPeriod] = useState(30);
 
   const [pop, setPop] = useState<PopState | null>(null);
@@ -113,7 +151,7 @@ export default function App() {
   const [resumoLev, setResumoLev] = useState<Lev | null>(null);
   const [userModal, setUserModal] = useState<UserModal | null>(null);
   const [drawerId, setDrawerId] = useState<number | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<ToastState | null>(null);
   const [lastLocation, setLastLocation] = useState(() => readLS(LS_LAST_LOCATION));
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -130,10 +168,42 @@ export default function App() {
   const isMobile = useIsMobile();
   const lev: Lev | null = levAtual.levantamento;
 
-  const toast = useCallback((msg: string, ms = 2400) => {
+  /** Aviso rápido embaixo. Com `action` (ex.: Desfazer), fica mais tempo e ganha um botão. */
+  const toast = useCallback((msg: string, ms = 2400, action?: ToastAction) => {
     clearTimeout(toastTimer.current);
-    setToastMsg(msg);
-    toastTimer.current = setTimeout(() => setToastMsg(null), ms);
+    setToastMsg({ msg, action, key: Date.now() });
+    toastTimer.current = setTimeout(() => setToastMsg(null), action ? Math.max(ms, 6000) : ms);
+  }, []);
+
+  const setLayout = useCallback((l: Layout) => {
+    setLayoutState(l);
+    writeLS(LS_LAYOUT, l);
+  }, []);
+  const setGroupBy = useCallback((g: GroupBy) => {
+    setGroupByState(g);
+    writeLS(LS_GROUP, g);
+  }, []);
+  const setSelecting = useCallback((on: boolean) => {
+    setSelectingState(on);
+    if (!on) setSelected(new Set());
+  }, []);
+  const toggleSelect = useCallback((id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const selectMany = useCallback((ids: number[], on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
   }, []);
 
   const handleApiError = useCallback(
@@ -168,6 +238,7 @@ export default function App() {
     freshest.current.clear();
     setItems(its);
     setLevAtual(atual);
+    setLoaded(true);
   }, []);
 
   const reloadMovements = useCallback(async () => {
@@ -197,13 +268,60 @@ export default function App() {
   }, []);
 
   /** Atualiza (ou acrescenta) um item com o snapshot do servidor. */
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>();
+  /** destaque rápido no item que acabou de mudar por ação própria */
+  const flashItem = useCallback((id: number) => {
+    setFlash((m) => new Map(m).set(id, Date.now()));
+    clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(new Map()), 1400);
+  }, []);
+
   const upsertItem = useCallback((item: Item) => {
+    flashItem(item.id);
     const known = freshest.current.get(item.id);
     if (!known || item.updatedAt >= known.updatedAt) freshest.current.set(item.id, item);
     setItems((prev) =>
       prev.some((i) => i.id === item.id) ? prev.map((i) => (i.id === item.id ? item : i)) : [item, ...prev]
     );
-  }, []);
+  }, [flashItem]);
+
+  /** último +/− em voo por item: o Desfazer espera ele chegar ao servidor antes de desfazer */
+  const adjustChain = useRef(new Map<number, Promise<unknown>>());
+
+  /** Desfaz a última mudança do item (ver POST /items/:id/desfazer). */
+  const undoLast = useCallback(
+    async (itemIds: number[]) => {
+      setToastMsg(null);
+      let removed = 0;
+      let undone = 0;
+      try {
+        for (const id of itemIds) {
+          await adjustChain.current.get(id);
+          const r = await run(() => api.desfazer(id));
+          if (r.deletedId != null) {
+            const del = r.deletedId;
+            freshest.current.delete(del);
+            setItems((prev) => prev.filter((i) => i.id !== del));
+            setDrawerId((d) => (d === del ? null : d));
+            removed += 1;
+          } else if (r.item) {
+            upsertItem(r.item);
+            undone += 1;
+          }
+        }
+        toast(removed && !undone ? 'Desfeito · item removido' : `Desfeito${itemIds.length > 1 ? ` (${undone + removed} itens)` : ''}`);
+      } catch (err) {
+        handleApiError(err);
+      } finally {
+        reloadMovements().catch(quietError);
+      }
+    },
+    [run, upsertItem, toast, handleApiError, reloadMovements, quietError]
+  );
+  const undoAction = useCallback(
+    (ids: number[]): ToastAction => ({ label: 'Desfazer', run: () => undoLast(ids) }),
+    [undoLast]
+  );
 
   // Sessão inicial
   useEffect(() => {
@@ -276,6 +394,7 @@ export default function App() {
     else if (userModal) setUserModal(null);
     else if (registrar) setRegistrar(null);
     else if (drawerId != null) setDrawerId(null);
+    else if (selecting) setSelecting(false);
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -319,13 +438,15 @@ export default function App() {
         return;
       }
       // Otimista: atualiza na hora (feedback imediato do briefing)
+      flashItem(item.id);
       setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, qty: next, updatedAt: Date.now() } : it)));
-      toast(`${item.name}: ${real > 0 ? '+' : ''}${real} → ${next} ${item.unit}`);
+      toast(`${item.name}: ${real > 0 ? '+' : ''}${real} → ${next} ${item.unit}`, 2400, undoAction([item.id]));
 
       epoch.current += 1;
       pending.current.set(item.id, (pending.current.get(item.id) ?? 0) + 1);
-      api
-        .adjust(item.id, delta, note)
+      const req = api.adjust(item.id, delta, note);
+      adjustChain.current.set(item.id, req.catch(() => {}));
+      req
         .then(({ item: serverItem, realDelta }) => {
           epoch.current += 1;
           // guarda o snapshot mais novo do servidor (respostas podem chegar fora de ordem)
@@ -354,7 +475,7 @@ export default function App() {
           reload().catch(() => {});
         });
     },
-    [toast, user, handleApiError, reload, lev] // lev: synthMove grava o levId atual
+    [toast, user, handleApiError, reload, lev, undoAction, flashItem] // lev: synthMove grava o levId atual
   );
 
   const rememberLocation = useCallback((loc: string) => {
@@ -372,14 +493,14 @@ export default function App() {
           upsertItem(item);
           setMovements((prev) => [movement, ...prev]);
           rememberLocation(req.data.location);
-          toast(registroToast(item, req.data, movement.location || req.data.location, false), 3200);
+          toast(registroToast(item, req.data, movement.location || req.data.location, false), 3200, undoAction([item.id]));
           return { ok: true, item };
         }
         const item = await run(() => api.createItem(req.data));
         upsertItem(item);
         rememberLocation(req.data.location);
         const d = { uso: req.data.qty, defeito: req.data.qtyDefeito, descarte: req.data.qtyDescarte };
-        toast(registroToast(item, d, req.data.location, true), 3200);
+        toast(registroToast(item, d, req.data.location, true), 3200, undoAction([item.id]));
         reloadMovements().catch(quietError);
         return { ok: true, item };
       } catch (err) {
@@ -393,7 +514,7 @@ export default function App() {
         return { ok: false };
       }
     },
-    [run, upsertItem, rememberLocation, toast, reloadMovements, quietError, handleApiError]
+    [run, upsertItem, rememberLocation, toast, reloadMovements, quietError, handleApiError, undoAction]
   );
 
   /** Envia (file) ou remove (null) a foto do item. Mini primeiro; a grande publica a foto. */
@@ -460,6 +581,31 @@ export default function App() {
     [drawerId, run, upsertItem, toast, reloadMovements, quietError, handleApiError]
   );
 
+  const applyLote = useCallback(
+    async (acao: LoteAcao, valor: string | boolean): Promise<boolean> => {
+      const ids = [...selected];
+      if (!ids.length) return false;
+      try {
+        const r = await run(() => api.lote(ids, acao, valor));
+        r.items.forEach(upsertItem);
+        setSelecting(false);
+        toast(
+          r.alterados === 0
+            ? 'Nada mudou nos itens selecionados'
+            : `${r.alterados} ${r.alterados === 1 ? 'item alterado' : 'itens alterados'}`,
+          3600,
+          r.alterados ? undoAction(r.items.map((i) => i.id)) : undefined
+        );
+        reloadMovements().catch(quietError);
+        return true;
+      } catch (err) {
+        handleApiError(err);
+        return false;
+      }
+    },
+    [selected, run, upsertItem, setSelecting, toast, undoAction, reloadMovements, quietError, handleApiError]
+  );
+
   const saveEstado = useCallback(
     async (data: EstadoPayload): Promise<EstadoResult> => {
       if (estadoId == null) return { ok: false };
@@ -471,7 +617,8 @@ export default function App() {
           movement
             ? `${item.name}: ${item.qty} bons · ${item.qtyDefeito} defeito · ${item.qtyDescarte} descarte`
             : `${item.name}: nada mudou`,
-          3200
+          3200,
+          movement ? undoAction([item.id]) : undefined
         );
         return { ok: true };
       } catch (err) {
@@ -485,7 +632,7 @@ export default function App() {
         return { ok: false };
       }
     },
-    [estadoId, run, upsertItem, toast, handleApiError, reloadMovements, quietError]
+    [estadoId, run, upsertItem, toast, handleApiError, reloadMovements, quietError, undoAction]
   );
 
   const startLev = useCallback(
@@ -585,6 +732,62 @@ export default function App() {
     [reloadMovements, reloadLevs, quietError]
   );
 
+  /** Código lido (foto, digitado ou QR do app): abre o item ou filtra a lista. */
+  const handleCode = useCallback(
+    (raw: string) => {
+      setScanOpen(false);
+      setView('estoque');
+      const link = lerLinkDoApp(raw);
+      if (link?.item) {
+        const it = items.find((i) => i.id === link.item);
+        if (it) openDrawer(it);
+        else toast('Este item não existe mais (foi apagado?)', 3600);
+        return;
+      }
+      if (link?.local) {
+        setSearch(link.local);
+        rememberLocation(link.local);
+        toast(`Local: ${link.local} · o próximo registro já vem com este local`, 3600);
+        return;
+      }
+      const code = normalizeName(raw);
+      const hits = items.filter(
+        (it) => normalizeName(it.patrimonios).includes(code) || normalizeName(it.name) === code
+      );
+      if (hits.length === 1) {
+        openDrawer(hits[0]);
+        toast(`Código ${raw} → ${hits[0].name}`, 3200);
+      } else {
+        setSearch(raw);
+        toast(hits.length ? `${hits.length} itens com o código ${raw}` : `Nenhum item com o código ${raw}`, 3600);
+      }
+    },
+    [items, openDrawer, toast, rememberLocation]
+  );
+
+  // Link do QR (?item= / ?local=): abre assim que os itens carregam (também depois do login)
+  const deepLinkDone = useRef(false);
+  useEffect(() => {
+    if (deepLinkDone.current || !user || items.length === 0) return;
+    deepLinkDone.current = true;
+    const q = new URLSearchParams(window.location.search);
+    if (!q.has('item') && !q.has('local')) return;
+    handleCode(window.location.href);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, [user, items, handleCode]);
+
+  const printEtiquetas = useCallback((job: EtiquetasJob) => {
+    setEtqOpen(null);
+    setEtqJob(job);
+    setDrawerId(null);
+    setTimeout(() => window.print(), 150);
+  }, []);
+  useEffect(() => {
+    const onAfter = () => setEtqJob(null);
+    window.addEventListener('afterprint', onAfter);
+    return () => window.removeEventListener('afterprint', onAfter);
+  }, []);
+
   /** Cards de Relatórios → Estoque já filtrado. */
   const showFromReport = useCallback((f: ShowFilter) => {
     setView('estoque');
@@ -618,6 +821,7 @@ export default function App() {
     setUser(null);
     setHasUsers(true);
     setItems([]);
+    setLoaded(false);
     setMovements([]);
     setLevAtual({ levantamento: null, andamento: null });
     setPop(null);
@@ -723,7 +927,9 @@ export default function App() {
       <div className="screen-only">
         <Login hasUsers={hasUsers} onLogin={(u) => setUser(u)} />
         {/* ex.: "Sessão expirada — entre novamente" (senha redefinida por outra pessoa) */}
-        {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
+        <Exit show={!!toastMsg} ms={160}>
+          {toastMsg && <ToastView key={toastMsg.key} t={toastMsg} />}
+        </Exit>
       </div>
     );
   }
@@ -741,7 +947,7 @@ export default function App() {
 
   return (
     <>
-      <div className={`app screen-only${sheetOpen ? ' sheet-open' : ''}`}>
+      <div className={`app screen-only${sheetOpen ? ' sheet-open' : ''}${selecting && view === 'estoque' ? ' selecting' : ''}`}>
         <Header
           view={view}
           onView={goView}
@@ -755,7 +961,7 @@ export default function App() {
           onNomeSetor={() => setUserModal('setor')}
           onLogout={logout}
         />
-        <main className="main">
+        <main className="main" key={view}>
           {view === 'estoque' ? (
             <>
               <PageHeader
@@ -781,7 +987,8 @@ export default function App() {
                   onFolha={() => doPrint('folha')}
                 />
               )}
-              {items.length > 0 && (
+              {!loaded && <EstoqueSkeleton isMobile={isMobile} />}
+              {loaded && items.length > 0 && (
                 <>
                   <EstoqueSummary items={items} lowCount={lowCount} lowOnly={lowOnly} onLow={() => setLowOnly((v) => !v)} />
                   <EstoqueToolbar
@@ -804,9 +1011,23 @@ export default function App() {
                       setLowOnly(false);
                       setStateFilter(null);
                     }}
+                    layout={layout}
+                    onLayout={setLayout}
+                    groupBy={groupBy}
+                    onGroupBy={setGroupBy}
+                    sortKey={sortKey}
+                    sortDir={sortDir}
+                    onSortSet={(k, d) => {
+                      setSortKey(k);
+                      setSortDir(d);
+                    }}
+                    selecting={selecting}
+                    onSelecting={setSelecting}
+                    onScan={() => setScanOpen(true)}
                   />
                 </>
               )}
+              {loaded && (
               <EstoqueView
                 rows={rows}
                 totalItems={items.length}
@@ -836,7 +1057,35 @@ export default function App() {
                 onDec={(it) => adjust(it, -1)}
                 onOpenPop={openPop}
                 onOpenDrawer={openDrawer}
+                layout={layout}
+                groupBy={groupBy}
+                selecting={selecting}
+                selected={selected}
+                onToggleSelect={toggleSelect}
+                onSelectMany={selectMany}
+                onLongPress={(it) => {
+                  setSelectingState(true);
+                  setSelected(new Set([it.id]));
+                  navigator.vibrate?.(15);
+                }}
+                flash={flash}
               />
+              )}
+              <Exit show={selecting} ms={180}>
+              {selecting && (
+                <BulkBar
+                  count={selected.size}
+                  allVisible={rows.length > 0 && rows.every((r) => selected.has(r.id))}
+                  onSelectAll={() => selectMany(rows.map((r) => r.id), true)}
+                  onClear={() => setSelected(new Set())}
+                  onCancel={() => setSelecting(false)}
+                  categories={categories}
+                  locations={locations}
+                  onApply={applyLote}
+                  onEtiquetas={() => setEtqOpen(items.filter((i) => selected.has(i.id)))}
+                />
+              )}
+              </Exit>
             </>
           ) : (
             <>
@@ -851,6 +1100,9 @@ export default function App() {
                   <span className="only-desktop">Baixar planilha (.xlsx)</span>
                   <span className="only-mobile">Planilha .xlsx</span>
                 </a>
+                <button className="btn-secondary page-btn" onClick={() => setEtqOpen([])}>
+                  <Icon name="qr" /> <span>Etiquetas QR</span>
+                </button>
                 <button className="btn-primary page-btn" onClick={() => doPrint('faltas')}>
                   <Icon name="printer" />
                   <span>
@@ -877,6 +1129,7 @@ export default function App() {
           )}
         </main>
 
+        <Exit show={!!(popItem && pop)}>
         {popItem && pop && (
           <QtyPopover
             item={popItem}
@@ -889,7 +1142,9 @@ export default function App() {
             onClose={() => setPop(null)}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(drawerItem)}>
         {drawerItem && (
           <ItemDrawer
             key={`drawer-${drawerItem.id}`}
@@ -902,10 +1157,30 @@ export default function App() {
             onAlterarSituacao={() => setEstadoId(drawerItem.id)}
             onRegistrar={() => openRegistrar(drawerItem.name, drawerItem.id)}
             onFoto={(file) => saveFoto(drawerItem.id, file)}
+            onEtiqueta={() => setEtqOpen([drawerItem])}
             onClose={() => setDrawerId(null)}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(scanOpen)}>
+        {scanOpen && <ScanSheet onResult={handleCode} onClose={() => setScanOpen(false)} />}
+        </Exit>
+        <Exit show={!!(etqOpen)}>
+        {etqOpen && (
+          <EtiquetasSheet
+            itens={etqOpen}
+            todosItens={rows}
+            locais={[...new Set(items.map((i) => i.location.trim()).filter(Boolean))].sort((a, b) =>
+              a.localeCompare(b, 'pt-BR', { numeric: true })
+            )}
+            onPrint={printEtiquetas}
+            onClose={() => setEtqOpen(null)}
+          />
+        )}
+        </Exit>
+
+        <Exit show={!!(registrar)}>
         {registrar && (
           <RegistrarSheet
             items={items}
@@ -920,11 +1195,15 @@ export default function App() {
             onClose={() => setRegistrar(null)}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(estadoItem)}>
         {estadoItem && (
           <EstadoSheet key={`estado-${estadoItem.id}`} item={estadoItem} onSave={saveEstado} onClose={() => setEstadoId(null)} />
         )}
+        </Exit>
 
+        <Exit show={!!(iniciarOpen)}>
         {iniciarOpen && (
           <IniciarLevantamento
             comSaldo={levStats.tipos}
@@ -932,7 +1211,9 @@ export default function App() {
             onClose={() => setIniciarOpen(false)}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(andamentoOpen && lev)}>
         {andamentoOpen && lev && (
           <AndamentoModal
             lev={lev}
@@ -943,7 +1224,9 @@ export default function App() {
             onAuthError={handleApiError}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(encerrarTarget)}>
         {encerrarTarget && (
           <EncerrarLevantamento
             key={`encerrar-${encerrarTarget.id}`}
@@ -956,12 +1239,18 @@ export default function App() {
             onAuthError={handleApiError}
           />
         )}
+        </Exit>
 
+        <Exit show={!!(resumoLev)}>
         {resumoLev && <ResumoModal lev={resumoLev} onClose={() => setResumoLev(null)} />}
+        </Exit>
 
+        <Exit show={!!(userModal === 'membros')}>
         {userModal === 'membros' && (
           <MembrosModal me={user} onClose={() => setUserModal(null)} onAuthError={handleApiError} />
         )}
+        </Exit>
+        <Exit show={!!(userModal === 'senha')}>
         {userModal === 'senha' && (
           <TrocarSenhaModal
             onDone={() => {
@@ -972,6 +1261,8 @@ export default function App() {
             onAuthError={handleApiError}
           />
         )}
+        </Exit>
+        <Exit show={!!(userModal === 'setor')}>
         {userModal === 'setor' && (
           <NomeSetorModal
             orgName={orgName}
@@ -984,11 +1275,18 @@ export default function App() {
             onAuthError={handleApiError}
           />
         )}
+        </Exit>
 
-        {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
+        <Exit show={!!toastMsg} ms={160}>
+          {toastMsg && <ToastView key={toastMsg.key} t={toastMsg} />}
+        </Exit>
       </div>
 
-      <PrintDoc mode={printMode} items={items} orgName={orgName} lev={lev} date={printDate} />
+      {etqJob ? (
+        <EtiquetasPrint job={etqJob} org={orgName || 'Setor de TI'} />
+      ) : (
+        <PrintDoc mode={printMode} items={items} orgName={orgName} lev={lev} date={printDate} />
+      )}
     </>
   );
 }

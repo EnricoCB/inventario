@@ -1,4 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useClosing, useSwipeDown } from './Motion';
 
 interface Props {
   title: string;
@@ -10,6 +12,8 @@ interface Props {
   wide?: boolean;
   footer: ReactNode;
   children: ReactNode;
+  /** sheet aberto fora do controle do App (filtros, lote, leitor): o próprio Esc fecha */
+  escClose?: boolean;
 }
 
 // ---- teclado virtual ----
@@ -64,18 +68,35 @@ function useKeyboardInset() {
 }
 
 /** Bottom sheet no celular (< 700px), modal centralizado no desktop. */
-export function Sheet({ title, sub, onClose, dirty, wide, footer, children }: Props) {
+export function Sheet({ title, sub, onClose, dirty, wide, footer, children, escClose }: Props) {
   useKeyboardInset();
-  return (
+  const closingNow = useClosing();
+  useEffect(() => {
+    // fechando (animação de saída): não segura mais o Esc, que é do que está embaixo
+    if (!escClose || closingNow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation(); // captura: o Esc do App não fecha também o que está embaixo
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [escClose, onClose, closingNow]);
+  const closing = useClosing();
+  const swipe = useSwipeDown(onClose, !dirty);
+  // portal no <body>: um ancestral animado (transform) não pode "prender" o position: fixed do sheet
+  return createPortal(
     <div
-      className="sheet-backdrop"
+      className={`sheet-backdrop screen-only${closing ? ' closing' : ''}`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !dirty) onClose();
       }}
     >
-      <div className={`sheet${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="sheet-grab" aria-hidden="true" />
-        <div className="sheet-head">
+      <div className={`sheet${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} style={swipe.style}>
+        <div className="sheet-grab-zone" {...swipe.handlers}>
+          <div className="sheet-grab" aria-hidden="true" />
+        </div>
+        <div className="sheet-head" {...swipe.handlers}>
           <div className="sheet-head-info">
             <div className="sheet-title">{title}</div>
             {sub && <div className="sheet-sub">{sub}</div>}
@@ -85,6 +106,7 @@ export function Sheet({ title, sub, onClose, dirty, wide, footer, children }: Pr
         <div className="sheet-body">{children}</div>
         <div className="sheet-foot">{footer}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

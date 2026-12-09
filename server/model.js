@@ -105,3 +105,36 @@ export function recordMovement({ itemId, kind, delta = 0, dDefeito = 0, dDescart
   });
   return stmts.movementById.get(info.lastInsertRowid);
 }
+
+// ---------- desfazer ----------
+
+export const UNDO_MS = 10 * 60 * 1000; // dá para desfazer por 10 minutos
+const UNDO_FIELDS = ['qty', 'qty_defeito', 'qty_descarte', 'location', 'conservacao', 'patrimonios', 'category', 'repor_flag'];
+const insertSnap = db.prepare('INSERT OR REPLACE INTO undo_snap (movement_id, item_json, created_at) VALUES (?, ?, ?)');
+const pruneSnap = db.prepare('DELETE FROM undo_snap WHERE created_at < ?');
+
+/** Guarda o item como estava antes da mudança registrada em `movementId` (chamar na mesma transação). */
+export function saveUndo(movementId, itemBefore) {
+  const snap = Object.fromEntries(UNDO_FIELDS.map((f) => [f, itemBefore[f]]));
+  const now = Date.now();
+  insertSnap.run(movementId, JSON.stringify(snap), now);
+  pruneSnap.run(now - 24 * 60 * 60 * 1000);
+}
+
+export const undoStmts = {
+  /** último movimento do item que mexeu nele (troca de foto não conta) */
+  lastMove: db.prepare(
+    `SELECT * FROM movements WHERE item_id = ? AND NOT (kind = 'edicao' AND note LIKE 'Foto:%')
+     ORDER BY id DESC LIMIT 1`
+  ),
+  firstMoveId: db.prepare('SELECT MIN(id) AS id FROM movements WHERE item_id = ?'),
+  snap: db.prepare('SELECT item_json FROM undo_snap WHERE movement_id = ?'),
+  restore: db.prepare(
+    `UPDATE items SET qty = @qty, qty_defeito = @qty_defeito, qty_descarte = @qty_descarte, location = @location,
+                      conservacao = @conservacao, patrimonios = @patrimonios, category = @category,
+                      repor_flag = @repor_flag, updated_at = @now
+     WHERE id = @id`
+  ),
+  deleteMove: db.prepare('DELETE FROM movements WHERE id = ?'),
+  deleteItem: db.prepare('DELETE FROM items WHERE id = ?'),
+};

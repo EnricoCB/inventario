@@ -7,6 +7,8 @@ import { REDUNDANT_NOTES, fmtDate, moveDelta, moveDetail } from '../format';
 import { ConservacaoSeg, LocationInput } from './fields';
 import { ItemBadges } from './EstoqueView';
 import { CameraIcon, FotoPickButton, FotoViewer } from './Foto';
+import { Icon } from './Icons';
+import { Exit, useClosing } from './Motion';
 
 /** conflict: 409 'alterado' — outra pessoa mudou estes campos enquanto a pessoa editava. */
 export type DrawerSaveResult = { ok: boolean; conflict?: { item: Item; campos: string[] } };
@@ -24,6 +26,8 @@ interface Props {
   onRegistrar: () => void;
   /** envia (File) ou remove (null) a foto; true se deu certo */
   onFoto: (file: File | null) => Promise<boolean>;
+  /** imprimir a etiqueta QR deste item */
+  onEtiqueta: () => void;
   onClose: () => void;
 }
 
@@ -89,8 +93,10 @@ export function ItemDrawer({
   onAlterarSituacao,
   onRegistrar,
   onFoto,
+  onEtiqueta,
   onClose,
 }: Props) {
+  const closing = useClosing();
   const [fotoBusy, setFotoBusy] = useState(false);
   const [fotoOpen, setFotoOpen] = useState(false);
   const foto = async (file: File | null) => {
@@ -182,8 +188,8 @@ export function ItemDrawer({
 
   return (
     <>
-      <div className="drawer-backdrop" onClick={onClose} />
-      <div className="drawer" role="dialog" aria-label={item.name}>
+      <div className={`drawer-backdrop${closing ? ' closing' : ''}`} onClick={onClose} />
+      <div className={`drawer${closing ? ' closing' : ''}`} role="dialog" aria-label={item.name}>
         <div className="drawer-head">
           <div className="drawer-head-info">
             <div className="drawer-title">{item.name}</div>
@@ -216,9 +222,9 @@ export function ItemDrawer({
               <CameraIcon /> {fotoBusy ? 'Enviando foto…' : 'Adicionar foto'}
             </FotoPickButton>
           )}
-          {fotoOpen && item.fotoTs != null && (
+          <Exit show={fotoOpen && item.fotoTs != null}>
             <FotoViewer src={fotoUrl(item)} alt={item.name} onClose={() => setFotoOpen(false)} />
-          )}
+          </Exit>
           <div className="drawer-section-title">Situação</div>
           <div className="sit-grid">
             <div className="sit-cell">
@@ -286,6 +292,9 @@ export function ItemDrawer({
           <div className="sit-actions">
             <button className="btn-secondary" onClick={onAlterarSituacao}>Alterar situação</button>
             <button className="btn-ghost-lg" onClick={onRegistrar}>+ Registrar mais</button>
+            <button className="btn-ghost-lg etq-btn" onClick={onEtiqueta} title="Imprimir etiqueta com QR">
+              <Icon name="qr" size={16} /> Etiqueta
+            </button>
           </div>
 
           <div className="drawer-section-title hist">Dados cadastrais</div>
