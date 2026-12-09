@@ -2,6 +2,7 @@
 // gerar os QR das etiquetas. O QR do app é um link: http://IP:3001/?item=12 ou ?local=Armário%20A —
 // a câmera comum do celular já abre o app direto no item ou no local.
 import qrcode from 'qrcode-generator';
+import JsBarcode from 'jsbarcode';
 
 type Fonte = { img: CanvasImageSource; w: number; h: number; close: () => void };
 
@@ -100,12 +101,64 @@ export function qrSvg(texto: string): string {
   return q.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
 }
 
+/**
+ * Código de barras (Code 128) em SVG (string). Leitor USB "pistola" ou a foto no app lê o texto:
+ * ITEM-12 (item) ou LOCAL-ARMARIO A (local, sem acentos).
+ */
+export function barrasSvg(texto: string): string {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  JsBarcode(svg, texto, {
+    format: 'CODE128',
+    width: 2,
+    height: 50,
+    margin: 0,
+    displayValue: true,
+    font: 'JetBrains Mono, monospace',
+    fontSize: 14,
+    textMargin: 2,
+  });
+  // escalável: o CSS da etiqueta decide o tamanho
+  const w = svg.getAttribute('width');
+  const h = svg.getAttribute('height');
+  if (w && h) {
+    svg.setAttribute('viewBox', `0 0 ${parseFloat(w)} ${parseFloat(h)}`);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+  }
+  return svg.outerHTML;
+}
+
+/** Texto do código de barras do item. */
+export const codigoItem = (id: number) => `ITEM-${id}`;
+
+/** Texto do código de barras do local: Code 128 só tem ASCII (sem acento, "·" vira "-"). */
+export function codigoLocal(local: string): string {
+  const ascii = local
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7e]+/g, '-')
+    .replace(/\s*-\s*/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+  return `LOCAL-${ascii}`;
+}
+
 export const linkItem = (base: string, id: number) => `${base.replace(/\/+$/, '')}/?item=${id}`;
 export const linkLocal = (base: string, local: string) =>
   `${base.replace(/\/+$/, '')}/?local=${encodeURIComponent(local)}`;
 
-/** Link do próprio app (?item= / ?local=) → o que abrir. Outros textos → null. */
-export function lerLinkDoApp(texto: string): { item?: number; local?: string } | null {
+/**
+ * Código do próprio app → o que abrir. Outros textos → null.
+ * - link do QR: ?item=12 / ?local=Armário A
+ * - código de barras: ITEM-12 / LOCAL-ARMARIO A (localCodigo: comparar com codigoLocal de cada local)
+ */
+export function lerLinkDoApp(texto: string): { item?: number; local?: string; localCodigo?: string } | null {
+  const t = texto.trim();
+  const mi = /^ITEM-?(\d+)$/i.exec(t);
+  if (mi) return { item: Number(mi[1]) };
+  if (/^LOCAL-/i.test(t)) return { localCodigo: t.toUpperCase() };
   try {
     const u = new URL(texto);
     const item = Number.parseInt(u.searchParams.get('item') ?? '', 10);

@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Item } from '../types';
 import { api } from '../api';
-import { linkItem, linkLocal, qrSvg } from '../codigos';
+import { barrasSvg, codigoItem, codigoLocal, linkItem, linkLocal, qrSvg } from '../codigos';
 import { Sheet } from './Sheet';
+
+export type TipoCodigo = 'qr' | 'barras' | 'ambos';
 
 export interface EtiquetasJob {
   base: string;
   tamanho: 'p' | 'g';
+  /** QR (abre pelo celular), código de barras (leitor USB/"pistola") ou os dois */
+  codigo: TipoCodigo;
   itens: Item[];
   locais: string[];
 }
@@ -36,6 +40,22 @@ export function EtiquetasSheet({
   const [enderecos, setEnderecos] = useState<string[]>([]);
   const [base, setBase] = useState(window.location.origin);
   const [tamanho, setTamanho] = useState<'p' | 'g'>('p');
+  const [codigo, setCodigo] = useState<TipoCodigo>(() => {
+    try {
+      const v = localStorage.getItem('estoque.etiquetaCodigo');
+      return v === 'barras' || v === 'ambos' ? v : 'qr';
+    } catch {
+      return 'qr';
+    }
+  });
+  const escolherCodigo = (c: TipoCodigo) => {
+    setCodigo(c);
+    try {
+      localStorage.setItem('estoque.etiquetaCodigo', c);
+    } catch {
+      /* sem armazenamento */
+    }
+  };
   const [marcados, setMarcados] = useState<Set<string>>(() => new Set(locais));
   const lista = itens.length ? itens : todosItens;
 
@@ -55,8 +75,8 @@ export function EtiquetasSheet({
 
   return (
     <Sheet
-      title="Etiquetas com QR"
-      sub="Cole nos itens e nas prateleiras; a câmera do celular abre o app direto"
+      title="Etiquetas"
+      sub="Com QR (a câmera do celular abre o app) e/ou código de barras (leitor USB)"
       onClose={onClose}
       escClose
       footer={
@@ -71,6 +91,7 @@ export function EtiquetasSheet({
               onPrint({
                 base,
                 tamanho,
+                codigo,
                 itens: tipo === 'itens' ? lista : [],
                 locais: tipo === 'locais' ? locais.filter((l) => marcados.has(l)) : [],
               })
@@ -125,6 +146,29 @@ export function EtiquetasSheet({
       )}
 
       <div>
+        <label className="field-label">Código</label>
+        <div className="seg-big seg-3">
+          <button type="button" className={codigo === 'qr' ? 'active' : ''} onClick={() => escolherCodigo('qr')}>
+            QR
+          </button>
+          <button type="button" className={codigo === 'barras' ? 'active' : ''} onClick={() => escolherCodigo('barras')}>
+            Barras
+          </button>
+          <button type="button" className={codigo === 'ambos' ? 'active' : ''} onClick={() => escolherCodigo('ambos')}>
+            QR + barras
+          </button>
+        </div>
+        <div className="field-hint">
+          {codigo === 'qr'
+            ? 'O QR abre o app pela câmera comum do celular.'
+            : codigo === 'barras'
+              ? 'Código de barras (Code 128) para leitor USB tipo "pistola" ou pelo botão Ler código. Itens: ITEM-nº; locais: LOCAL-NOME.'
+              : 'QR para o celular e código de barras para o leitor USB, na mesma etiqueta.'}
+          {codigo !== 'qr' && tipo === 'locais' && ' Nomes de local longos geram barras largas: prefira a etiqueta grande.'}
+        </div>
+      </div>
+
+      <div>
         <label className="field-label">Tamanho</label>
         <div className="seg-big">
           <button type="button" className={tamanho === 'p' ? 'active' : ''} onClick={() => setTamanho('p')}>
@@ -158,31 +202,47 @@ export function EtiquetasSheet({
 
 /** Folha de etiquetas (só na impressão). */
 export function EtiquetasPrint({ job, org }: { job: EtiquetasJob; org: string }) {
+  const qr = job.codigo !== 'barras';
+  const barras = job.codigo !== 'qr';
+  const etq = (key: string, link: string, cod: string, txt: React.ReactNode, local = false) => (
+    <div key={key} className={`etq${local ? ' etq-local' : ''}${barras ? ' com-barras' : ''}${qr ? '' : ' sem-qr'}`}>
+      <div className="etq-top">
+        {qr && <div className="etq-qr" dangerouslySetInnerHTML={{ __html: qrSvg(link) }} />}
+        <div className="etq-txt">{txt}</div>
+      </div>
+      {barras && <div className="etq-barras" dangerouslySetInnerHTML={{ __html: barrasSvg(cod) }} />}
+    </div>
+  );
   return (
     <div className={`print-only etq-sheet etq-${job.tamanho}`}>
-      {job.itens.map((it) => (
-        <div key={`i${it.id}`} className="etq">
-          <div className="etq-qr" dangerouslySetInnerHTML={{ __html: qrSvg(linkItem(job.base, it.id)) }} />
-          <div className="etq-txt">
+      {job.itens.map((it) =>
+        etq(
+          `i${it.id}`,
+          linkItem(job.base, it.id),
+          codigoItem(it.id),
+          <>
             <div className="etq-name">{it.name}</div>
             <div className="etq-sub">{it.category}</div>
             {it.location && <div className="etq-sub">{it.location}</div>}
             <div className="etq-foot">
               {org} · nº {it.id}
             </div>
-          </div>
-        </div>
-      ))}
-      {job.locais.map((l) => (
-        <div key={`l${l}`} className="etq etq-local">
-          <div className="etq-qr" dangerouslySetInnerHTML={{ __html: qrSvg(linkLocal(job.base, l)) }} />
-          <div className="etq-txt">
+          </>
+        )
+      )}
+      {job.locais.map((l) =>
+        etq(
+          `l${l}`,
+          linkLocal(job.base, l),
+          codigoLocal(l),
+          <>
             <div className="etq-kicker">Local</div>
             <div className="etq-name">{l}</div>
             <div className="etq-foot">{org}</div>
-          </div>
-        </div>
-      ))}
+          </>,
+          true
+        )
+      )}
     </div>
   );
 }

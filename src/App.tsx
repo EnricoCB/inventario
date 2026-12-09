@@ -8,6 +8,7 @@ import {
   locationOptions,
   needsRepor,
   normalizeName,
+  patrimonioLines,
   toDiscard,
   tomboWarnings,
   total,
@@ -20,7 +21,7 @@ import { EstoqueSkeleton, EstoqueSummary, EstoqueView, type GroupBy, type Layout
 import { BulkBar } from './components/BulkBar';
 import { ScanSheet } from './components/ScanSheet';
 import { EtiquetasPrint, EtiquetasSheet, type EtiquetasJob } from './components/Etiquetas';
-import { lerLinkDoApp } from './codigos';
+import { codigoLocal, lerLinkDoApp } from './codigos';
 import { Exit, useClosing } from './components/Motion';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
 import { QtyPopover } from './components/QtyPopover';
@@ -744,6 +745,16 @@ export default function App() {
         else toast('Este item não existe mais (foi apagado?)', 3600);
         return;
       }
+      if (link?.localCodigo) {
+        // código de barras do local (sem acentos): acha o local de verdade pelo mesmo cálculo
+        const locais = [...new Set(items.map((i) => i.location.trim()).filter(Boolean))];
+        const achado = locais.find((l) => codigoLocal(l) === link.localCodigo);
+        if (!achado) {
+          toast(`Local ${link.localCodigo.slice(6)} não encontrado nos itens`, 3600);
+          return;
+        }
+        link.local = achado;
+      }
       if (link?.local) {
         setSearch(link.local);
         rememberLocation(link.local);
@@ -1024,6 +1035,24 @@ export default function App() {
                     selecting={selecting}
                     onSelecting={setSelecting}
                     onScan={() => setScanOpen(true)}
+                    onSearchEnter={(text) => {
+                      // leitor USB ("pistola") digita o código e aperta Enter na busca
+                      const t = text.trim();
+                      if (!t) return;
+                      if (lerLinkDoApp(t)) handleCode(t);
+                      else {
+                        const code = normalizeName(t);
+                        // só "atira" se o texto for um tombo/nº de série inteiro de exatamente um item
+                        const hits = items.filter((it) =>
+                          patrimonioLines(it.patrimonios).some((l) =>
+                            normalizeName(l)
+                              .split(' | ')
+                              .some((campo) => campo === code || campo.replace(/^sn /, '') === code)
+                          )
+                        );
+                        if (hits.length === 1) handleCode(t);
+                      }
+                    }}
                   />
                 </>
               )}
@@ -1101,7 +1130,7 @@ export default function App() {
                   <span className="only-mobile">Planilha .xlsx</span>
                 </a>
                 <button className="btn-secondary page-btn" onClick={() => setEtqOpen([])}>
-                  <Icon name="qr" /> <span>Etiquetas QR</span>
+                  <Icon name="qr" /> <span>Etiquetas</span>
                 </button>
                 <button className="btn-primary page-btn" onClick={() => doPrint('faltas')}>
                   <Icon name="printer" />

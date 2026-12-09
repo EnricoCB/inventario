@@ -2052,6 +2052,7 @@ button { cursor: pointer; }
 .etq-btn { display: inline-flex; align-items: center; gap: 6px; }
 
 /* ===== Etiquetas (impressão) ===== */
+.seg-big.seg-3 { grid-template-columns: repeat(3, 1fr); }
 @media print {
   .etq-sheet {
     display: grid !important; gap: 3mm; padding: 0; margin: 0;
@@ -2060,22 +2061,32 @@ button { cursor: pointer; }
   .etq-sheet.etq-p { grid-template-columns: repeat(3, 1fr); }
   .etq-sheet.etq-g { grid-template-columns: repeat(2, 1fr); }
   .etq {
-    display: flex; gap: 3mm; align-items: center;
+    display: flex; flex-direction: column; justify-content: center; gap: 1.5mm;
     padding: 3mm; border: 1px dashed #999; border-radius: 2mm;
     break-inside: avoid; page-break-inside: avoid;
     overflow: hidden;
   }
   .etq-p .etq { height: 34mm; }
   .etq-g .etq { height: 52mm; }
+  .etq-p .etq.com-barras:not(.sem-qr) { height: 44mm; }
+  .etq-g .etq.com-barras:not(.sem-qr) { height: 64mm; }
+  .etq-top { display: flex; gap: 3mm; align-items: center; min-height: 0; }
   .etq-qr { flex: none; }
   .etq-p .etq-qr { width: 26mm; height: 26mm; }
   .etq-g .etq-qr { width: 42mm; height: 42mm; }
+  .etq-p .com-barras .etq-qr { width: 20mm; height: 20mm; }
+  .etq-g .com-barras .etq-qr { width: 32mm; height: 32mm; }
   .etq-qr svg { width: 100%; height: 100%; display: block; }
   .etq-txt { min-width: 0; display: flex; flex-direction: column; gap: .6mm; }
+  .etq-barras { width: 100%; }
+  .etq-barras svg { display: block; width: 100%; height: auto; }
+  .etq-p .etq-barras svg { max-height: 13mm; }
+  .etq-g .etq-barras svg { max-height: 18mm; }
   .etq-kicker { font-size: 7pt; text-transform: uppercase; letter-spacing: .08em; color: #555; }
   .etq-name { font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
   .etq-p .etq-name { font-size: 9pt; }
   .etq-g .etq-name { font-size: 13pt; }
+  .etq-p .com-barras .etq-name { -webkit-line-clamp: 2; }
   .etq-local .etq-name { font-size: 12pt; }
   .etq-g.etq-sheet .etq-local .etq-name { font-size: 18pt; }
   .etq-sub { font-size: 7pt; color: #333; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

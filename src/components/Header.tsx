@@ -257,6 +257,8 @@ export interface ViewProps {
   selecting: boolean;
   onSelecting: (on: boolean) => void;
   onScan: () => void;
+  /** Enter na busca (leitor de código USB digita e aperta Enter) */
+  onSearchEnter?: (text: string) => void;
 }
 
 /** Busca, categoria, filtros rápidos e modo de exibição da tela Estoque. */
@@ -290,6 +292,9 @@ export function EstoqueToolbar(p: ViewProps & {
             type="search"
             value={p.search}
             onChange={(e) => p.onSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') p.onSearchEnter?.(e.currentTarget.value);
+            }}
             placeholder="Buscar item, local, tombo…"
             aria-label="Buscar"
           />
