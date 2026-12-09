@@ -10,7 +10,7 @@ em `chats/`).
 
 ## Stack
 
-- **Front-end:** React 18 + TypeScript + Vite (fontes Inter e JetBrains Mono empacotadas — funciona sem internet)
+- **Front-end:** React 18 + TypeScript + Vite (fontes Open Sans e JetBrains Mono empacotadas — funciona sem internet). Cores no padrão dos Institutos Federais (verde #32A041, vermelho #C8191E)
 - **Back-end:** Node.js + Express + SQLite (`better-sqlite3`), sessões por cookie
 - **Planilha:** `exceljs` (JavaScript puro, não compila nada)
 - **Active Directory:** `ldapts` (JavaScript puro; exige **Node 22 ou mais novo**)

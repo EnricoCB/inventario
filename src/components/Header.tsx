@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { User } from '../types';
+import { LogoMark } from './Logo';
 import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { ClosingDiv, Exit } from './Motion';
@@ -114,7 +115,7 @@ export function Header(p: Props) {
       {/* computador */}
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-logo">TI</div>
+          <LogoMark size={34} />
           <div className="brand-text">
             <div className="brand-name">Estoque TI</div>
             <div className="brand-org">{p.orgName || 'Setor de TI'}</div>
@@ -144,7 +145,7 @@ export function Header(p: Props) {
 
       {/* celular e tablet */}
       <header className="topbar">
-        <div className="brand-logo">TI</div>
+        <LogoMark size={30} className="on-brand" />
         <div className="topbar-title">{{ estoque: 'Estoque', emprestimos: 'Empréstimos', relatorios: 'Relatórios' }[p.view]}</div>
         <button type="button" className="user-chip" title={p.user.name} onClick={openMenu}>
           <span className="avatar">{initials}</span>

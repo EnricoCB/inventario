@@ -7,6 +7,7 @@ import { Stepper, toCount } from './fields';
 import { Icon, categoryIcon } from './Icons';
 import { Avatar, EstadoPill, PessoaChip, TipoBadge } from './Emprestimos';
 import { ItemThumb } from './EstoqueView';
+import { LogoMark } from './Logo';
 
 // Referências (Mobbin): Mesh/Lyft — busca de pessoa com avatar, nome e e-mail, e a escolhida vira um
 // chip removível; Woolworths/Shopee — linha do tempo vertical no detalhe; Grailed — status + ação
@@ -1057,9 +1058,12 @@ export function TermoPrint({ emp, org, usuario }: { emp: Emprestimo; org: string
     <div className="print-only print-doc termo">
       <div className="print-inner">
         <div className="print-head">
-          <div>
+          <div className="termo-marca">
+            <LogoMark size={36} />
+            <div>
             <div className="print-title">Termo de responsabilidade — empréstimo de equipamento</div>
             <div className="print-org">{org} · Empréstimo nº {emp.id}</div>
+            </div>
           </div>
           <div className="print-date">Emitido em {new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>
         </div>

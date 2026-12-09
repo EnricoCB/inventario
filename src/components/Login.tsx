@@ -1,3 +1,4 @@
+import { LogoMark } from './Logo';
 import { useState } from 'react';
 import { api, ApiError } from '../api';
 import type { User } from '../types';
@@ -50,10 +51,10 @@ export function Login({ hasUsers, onLogin }: Props) {
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
         <div className="login-brand">
-          <div className="login-logo">TI</div>
+          <LogoMark size={44} />
           <div>
-            <div className="login-title">Estoque</div>
-            <div className="login-sub">Controle de estoque do setor de TI</div>
+            <div className="login-title">Estoque TI</div>
+            <div className="login-sub">Controle de estoque e empréstimos do setor de TI</div>
           </div>
         </div>
         {firstAccess && (
