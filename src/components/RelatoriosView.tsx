@@ -3,6 +3,7 @@ import type { Andamento, Item, Lev, Movement, MovResumo } from '../types';
 import { kindLabel, moveSum, needsRepor, total } from '../types';
 import { api, cursorDe, downloads } from '../api';
 import { REDUNDANT_NOTES, fmtDateTime, fmtDelta, fmtNum, moveDelta, moveDetail } from '../format';
+import { SemPermissao, usePerm } from '../permissoes';
 
 export type ShowFilter = 'falta' | 'defeito' | 'descarte';
 
@@ -420,17 +421,20 @@ export function RelatoriosView(p: Props) {
 /** Seção Levantamentos: o aberto (se houver) + histórico com a planilha congelada de cada um. */
 function LevantamentosSection({ lev, andamento, levs, onStartLev, onAndamento, onEncerrar, onPrintFolha, onResumo }: Props) {
   const closed = levs.filter((l) => !l.aberto);
+  // iniciar/encerrar: técnico e administrador (o servidor confere)
+  const podeGerenciar = usePerm().pode('levantamento.gerenciar');
   return (
     <div className="levs-card">
       <div className="levs-head">
         <div className="moves-title">Levantamentos</div>
         <div className="levs-head-actions">
           <button type="button" className="lev-btn" onClick={onPrintFolha}>Imprimir folha em branco</button>
-          {!lev && (
+          {!lev && podeGerenciar && (
             <button type="button" className="lev-btn primary" onClick={onStartLev}>Iniciar levantamento</button>
           )}
         </div>
       </div>
+      {!podeGerenciar && <SemPermissao acao="levantamento.gerenciar" className="levs-perm" />}
 
       {lev && (
         <div className="levs-open">
@@ -453,7 +457,9 @@ function LevantamentosSection({ lev, andamento, levs, onStartLev, onAndamento, o
           <div className="levs-actions">
             <button type="button" className="lev-btn" onClick={onAndamento}>Andamento</button>
             <a className="lev-btn" href={downloads.levPlanilha(lev.id)} download>Baixar planilha</a>
-            <button type="button" className="lev-btn" onClick={onEncerrar}>Encerrar</button>
+            {podeGerenciar && (
+              <button type="button" className="lev-btn" onClick={onEncerrar}>Encerrar</button>
+            )}
           </div>
         </div>
       )}

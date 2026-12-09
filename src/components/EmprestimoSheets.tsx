@@ -8,6 +8,7 @@ import { Icon, categoryIcon } from './Icons';
 import { Avatar, EstadoPill, PessoaChip, TipoBadge } from './Emprestimos';
 import { ItemThumb } from './EstoqueView';
 import { LogoMark } from './Logo';
+import { SemPermissao, usePerm } from '../permissoes';
 
 // Referências (Mobbin): Mesh/Lyft — busca de pessoa com avatar, nome e e-mail, e a escolhida vira um
 // chip removível; Woolworths/Shopee — linha do tempo vertical no detalhe; Grailed — status + ação
@@ -283,6 +284,7 @@ export function NovoEmprestimoSheet({
   onAuthError: (err: unknown) => void;
   onClose: () => void;
 }) {
+  const podeAd = usePerm().pode('ad.configurar');
   const [pessoa, setPessoa] = useState<Partial<Pessoa> | null>(null);
   const [busca, setBusca] = useState('');
   const [resultados, setResultados] = useState<Pessoa[]>([]);
@@ -448,7 +450,11 @@ export function NovoEmprestimoSheet({
             {adOn === false && (
               <div className="field-hint">
                 Active Directory não configurado: a busca mostra só quem já pegou algo emprestado.{' '}
-                <button type="button" className="link-btn" onClick={onAdConfig}>Configurar o AD</button>
+                {podeAd ? (
+                  <button type="button" className="link-btn" onClick={onAdConfig}>Configurar o AD</button>
+                ) : (
+                  'Peça ao administrador para configurar.'
+                )}
               </div>
             )}
             {aviso && <div className="reg-notice" role="alert">{aviso}</div>}
@@ -637,7 +643,13 @@ export function EmprestimoDetalhe({
   onClose: () => void;
 }) {
   const p = emp.pessoa;
+  const perm = usePerm();
   const semDevolucao = emp.itens.every((l) => l.ok + l.defeito + l.perdido === 0);
+  const podeDevolver = perm.pode('emprestimo.devolver');
+  const podeRenovar = perm.pode('emprestimo.renovar');
+  const podeAnotar = perm.pode('emprestimo.anotar');
+  // só consulta: nenhuma ação de empréstimo — o detalhe explica no lugar dos botões
+  const soConsulta = !podeDevolver && !podeRenovar && !podeAnotar;
   return (
     <Sheet
       title={`Empréstimo #${emp.id}`}
@@ -651,13 +663,14 @@ export function EmprestimoDetalhe({
             <Icon name="printer" size={16} /> Termo
           </button>
           <div className="sheet-foot-spacer" />
-          {emp.ativo && (
+          {emp.ativo && (podeRenovar || podeDevolver) ? (
             <>
-              <button type="button" className="btn-secondary" onClick={onRenovar}>Renovar</button>
-              <button type="button" className="btn-save" onClick={onDevolver}>Registrar devolução</button>
+              {podeRenovar && <button type="button" className="btn-secondary" onClick={onRenovar}>Renovar</button>}
+              {podeDevolver && <button type="button" className="btn-save" onClick={onDevolver}>Registrar devolução</button>}
             </>
+          ) : (
+            <button type="button" className="btn-save" onClick={onClose}>Fechar</button>
           )}
-          {!emp.ativo && <button type="button" className="btn-save" onClick={onClose}>Fechar</button>}
         </>
       }
     >
@@ -676,7 +689,7 @@ export function EmprestimoDetalhe({
       <PessoaChip p={{ ...p, fonte: p.login ? 'ad' : 'manual' }} />
       <div className="pessoa-acoes">
         {/* sem e-mail do(a) estudante, a cobrança vai para o(a) professor(a) responsável */}
-        {(p.email || emp.responsavel?.email) && (
+        {podeAnotar && (p.email || emp.responsavel?.email) && (
           <button type="button" className="btn-secondary small" onClick={onCobrar} title={p.email ? p.email : `Para ${emp.responsavel?.nome}: ${emp.responsavel?.email}`}>
             <Icon name="mail" size={15} />{' '}
             {p.email ? (emp.estado === 'atrasado' ? 'Cobrar por e-mail' : 'E-mail') : 'E-mail ao(à) professor(a)'}
@@ -687,10 +700,15 @@ export function EmprestimoDetalhe({
             <Icon name="phone" size={15} /> {p.telefone}
           </a>
         )}
-        <button type="button" className="btn-secondary small" onClick={onNota}>
-          <Icon name="note" size={15} /> Anotação
-        </button>
+        {podeAnotar && (
+          <button type="button" className="btn-secondary small" onClick={onNota}>
+            <Icon name="note" size={15} /> Anotação
+          </button>
+        )}
       </div>
+      {soConsulta && emp.ativo && (
+        <SemPermissao texto={`Seu perfil (${perm.perfil}) não pode registrar devolução, renovar nem anotar: só consultar e imprimir o termo.`} />
+      )}
 
       {p.tipo === 'estudante' && (emp.responsavel || !emp.cancelado) && (
         <div className={`resp-card${emp.responsavel ? '' : ' vazio'}`}>
@@ -709,7 +727,7 @@ export function EmprestimoDetalhe({
               <span className="resp-card-sub">Nenhum vinculado (opcional)</span>
             </span>
           )}
-          {!emp.cancelado && (
+          {!emp.cancelado && perm.pode('emprestimo.responsavel') && (
             <button type="button" className="btn-ghost small" onClick={onResponsavel}>
               {emp.responsavel ? 'Trocar' : 'Vincular'}
             </button>
@@ -763,10 +781,16 @@ export function EmprestimoDetalhe({
           </li>
         ))}
       </ol>
-      {emp.ativo && semDevolucao && (
+      {emp.ativo && semDevolucao && perm.pode('emprestimo.cancelar') && (
         <button type="button" className="link-btn danger cancel-link" onClick={onCancelar}>
           Cancelar empréstimo (registrado por engano)
         </button>
+      )}
+      {emp.ativo && semDevolucao && !perm.pode('emprestimo.cancelar') && !soConsulta && (
+        <SemPermissao
+          className="cancel-perm"
+          texto={`${perm.motivo('emprestimo.cancelar')} Registrado por engano? Use o Desfazer logo depois de registrar ou peça a um técnico.`}
+        />
       )}
     </Sheet>
   );
@@ -955,6 +979,9 @@ export function TextoSheet({
 // ------------------------------------------------------------------ configuração do AD
 
 export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; onAuthError: (err: unknown) => void }) {
+  const perm = usePerm();
+  /** quem não é administrador vê a configuração, sem poder salvar */
+  const soLeitura = !perm.pode('ad.configurar');
   const [cfg, setCfg] = useState<AdConfig | null>(null);
   /** como está salvo no servidor: trocar o servidor ou a conta sem digitar a senha apaga a guardada */
   const [salvo, setSalvo] = useState<AdConfig | null>(null);
@@ -980,7 +1007,7 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
       </Sheet>
     );
   }
-  const travado = (k: string) => cfg.doAmbiente.includes(k);
+  const travado = (k: string) => soLeitura || cfg.doAmbiente.includes(k);
   const set = (patch: Partial<AdConfig>) => setCfg({ ...cfg, ...patch });
   // trocou o servidor ou a conta? a senha guardada não vai para o endereço novo: precisa digitar de novo
   const trocouServidor = !!salvo && (cfg.url.trim() !== salvo.url || cfg.bindDn.trim() !== salvo.bindDn);
@@ -1028,7 +1055,7 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         autoComplete="off"
         spellCheck={false}
       />
-      {cfg.travadoPelaSenha.includes(k) ? (
+      {soLeitura ? null : cfg.travadoPelaSenha.includes(k) ? (
         <div className="field-hint">Travado: a senha vem da variável AD_BIND_PASSWORD (para trocar, defina AD_URL e AD_BIND_DN).</div>
       ) : travado(k) ? (
         <div className="field-hint">Definido por variável de ambiente no servidor.</div>
@@ -1049,13 +1076,18 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         <>
           <button type="button" className="btn-cancel" onClick={onClose}>Fechar</button>
           <div className="sheet-foot-spacer" />
-          <button type="button" className="btn-secondary" disabled={busy} onClick={() => salvar(false)}>Salvar</button>
-          <button type="button" className="btn-save" disabled={busy} onClick={() => salvar(true)}>
-            {busy ? 'Testando…' : 'Salvar e testar'}
-          </button>
+          {!soLeitura && (
+            <>
+              <button type="button" className="btn-secondary" disabled={busy} onClick={() => salvar(false)}>Salvar</button>
+              <button type="button" className="btn-save" disabled={busy} onClick={() => salvar(true)}>
+                {busy ? 'Testando…' : 'Salvar e testar'}
+              </button>
+            </>
+          )}
         </>
       }
     >
+      {soLeitura && <SemPermissao acao="ad.configurar" />}
       {salvo?.suspenso && !msg && (
         <div className="ad-suspenso" role="status">{salvo.suspenso}</div>
       )}
@@ -1094,13 +1126,15 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         {campo('attrSetor', 'Atributo da turma / setor', 'department', 'Vazio na pessoa? Usa o nome da primeira OU (ex.: OU=3A → 3A).')}
       </div>
       <label className="check-row">
-        <input type="checkbox" checked={cfg.ignorarCertificado} onChange={(e) => set({ ignorarCertificado: e.target.checked })} />
+        <input type="checkbox" checked={cfg.ignorarCertificado} disabled={soLeitura} onChange={(e) => set({ ignorarCertificado: e.target.checked })} />
         <span>Aceitar certificado LDAPS não confiável (certificado interno do domínio)</span>
       </label>
-      <div className="ad-teste">
-        <label className="field-label">Busca de teste</label>
-        <input className="field-input" value={amostra} onChange={(e) => setAmostra(e.target.value)} placeholder="Um nome para testar (ex.: maria)" />
-      </div>
+      {!soLeitura && (
+        <div className="ad-teste">
+          <label className="field-label">Busca de teste</label>
+          <input className="field-input" value={amostra} onChange={(e) => setAmostra(e.target.value)} placeholder="Um nome para testar (ex.: maria)" />
+        </div>
+      )}
       {msg && <div className={msg.ok ? 'ad-msg ok' : 'reg-error'} role="status">{msg.t}</div>}
       {salvo?.alteradoEm && (
         <div className="field-hint">

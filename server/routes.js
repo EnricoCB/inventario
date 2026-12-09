@@ -36,6 +36,18 @@ import {
 import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
 import { registrarRotasEmprestimos } from './emprestimos.js';
 import { registrarRotasBackup } from './backup.js';
+import {
+  PERFIL_IDS,
+  PERFIL_PADRAO,
+  SemPermissaoError,
+  ehMutacao,
+  exige,
+  matrizPublica,
+  perfilLabel,
+  pode,
+  qualquerPerfil,
+  usuarioPublico,
+} from './permissoes.js';
 
 export const api = Router();
 
@@ -49,13 +61,20 @@ class HttpError extends Error {
   }
 }
 
-/** Envolve um handler (síncrono ou async): erros HTTP viram JSON {error, ...extra}. */
+/**
+ * Envolve um handler (síncrono ou async): erros HTTP viram JSON {error, ...extra}.
+ * Falha fechada: uma mutação de quem está logado que não passou por exige(...) (ou qualquerPerfil) é
+ * recusada — uma rota nova sem permissão declarada não fica aberta para todos os perfis.
+ */
 const h = (fn) => async (req, res, next) => {
   try {
+    if (req.user && ehMutacao(req) && !req.permissaoConferida) {
+      throw new HttpError(403, 'Esta ação não tem permissão definida no servidor.', { code: 'sem_permissao' });
+    }
     await fn(req, res, next);
   } catch (err) {
     if (err instanceof LimiteError) res.setHeader('Retry-After', String(err.retryAfter));
-    if (err instanceof HttpError || err instanceof LevError || err instanceof LimiteError) {
+    if (err instanceof HttpError || err instanceof LevError || err instanceof LimiteError || err instanceof SemPermissaoError) {
       return res.status(err.status).json({ error: err.message, ...err.extra });
     }
     next(err);
@@ -161,16 +180,24 @@ function parseUserName(v) {
   return name;
 }
 
+const MEMBER_SELECT = `SELECT id, name, created_at AS createdAt, criado_por AS criadoPor,
+            senha_redefinida_por AS senhaRedefinidaPor, senha_redefinida_em AS senhaRedefinidaEm,
+            role, ativo, desativado_por AS desativadoPor, desativado_em AS desativadoEm
+     FROM users`;
+/** Linha de users → membro da API (sem hash de senha). */
+const memberRow = (r) => r && { ...r, role: PERFIL_IDS.includes(r.role) ? r.role : PERFIL_PADRAO, ativo: !!r.ativo };
+
 const userStmts = {
   userByName: db.prepare('SELECT * FROM users WHERE name = ?'),
   userById: db.prepare('SELECT * FROM users WHERE id = ?'),
-  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at, criado_por) VALUES (?, ?, ?, ?)'),
+  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at, criado_por, role) VALUES (?, ?, ?, ?, ?)'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
-  listUsers: db.prepare(
-    `SELECT id, name, created_at AS createdAt, criado_por AS criadoPor,
-            senha_redefinida_por AS senhaRedefinidaPor, senha_redefinida_em AS senhaRedefinidaEm
-     FROM users ORDER BY name COLLATE NOCASE`
-  ),
+  listUsers: db.prepare(`${MEMBER_SELECT} ORDER BY name COLLATE NOCASE`),
+  memberById: db.prepare(`${MEMBER_SELECT} WHERE id = ?`),
+  setRole: db.prepare('UPDATE users SET role = ? WHERE id = ?'),
+  desativar: db.prepare('UPDATE users SET ativo = 0, desativado_por = ?, desativado_em = ? WHERE id = ?'),
+  reativar: db.prepare("UPDATE users SET ativo = 1, desativado_por = '', desativado_em = NULL WHERE id = ?"),
+  adminsAtivos: db.prepare("SELECT COUNT(*) AS n FROM users WHERE ativo = 1 AND role = 'admin'"),
   setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
   marcarRedefinida: db.prepare('UPDATE users SET senha_redefinida_por = ?, senha_redefinida_em = ? WHERE id = ?'),
   avisoVisto: db.prepare('UPDATE users SET senha_aviso_visto_em = ? WHERE id = ?'),
@@ -228,10 +255,11 @@ api.get('/auth/me', (req, res) => {
   const token = readSessionToken(req);
   const s = sessionForToken(token);
   if (s?.renovar != null) setSessionCookie(res, token, s.renovar);
-  const user = s ? { id: s.id, name: s.name } : null;
+  // user traz o perfil, as ações permitidas e, das proibidas, o motivo pronto (o front só esconde/explica)
+  const user = s ? usuarioPublico(s) : null;
   const hasUsers = userStmts.countUsers.get().n > 0;
   // sem usuários: a tela de primeiro acesso pede o código quando o aparelho não é o próprio servidor
-  res.json({ user, hasUsers, ...(hasUsers ? {} : { precisaCodigo: !ehLocal(req) }) });
+  res.json({ user, hasUsers, ...matrizPublica(), ...(hasUsers ? {} : { precisaCodigo: !ehLocal(req) }) });
 });
 
 /** Só no primeiro acesso (nenhum usuário). Depois, contas novas são criadas em POST /users. */
@@ -266,11 +294,12 @@ api.post(
           code: 'cadastro_fechado',
         });
       }
-      return userStmts.insertUser.run(name, hash, Date.now(), '').lastInsertRowid;
+      // a primeira conta do sistema é a de administrador
+      return userStmts.insertUser.run(name, hash, Date.now(), '', 'admin').lastInsertRowid;
     })();
     codigoPrimeiroAcesso = null;
     setSessionCookie(res, createSession(id));
-    res.json({ user: { id, name } });
+    res.json({ user: usuarioPublico({ id, name, role: 'admin' }), ...matrizPublica() });
   })
 );
 
@@ -283,6 +312,10 @@ api.post(
     if (!(await conferirSenha(req, name, user, password))) {
       throw new HttpError(401, 'Nome ou senha incorretos');
     }
+    // só depois da senha certa (senão o aviso revelaria que o nome existe)
+    if (!user.ativo) {
+      throw new HttpError(403, 'Acesso desativado. Fale com o administrador.', { code: 'acesso_desativado' });
+    }
     const token = createSession(user.id);
     setSessionCookie(res, token);
     // senha redefinida por outra pessoa desde o último aviso: avisa uma vez, neste login
@@ -291,7 +324,7 @@ api.post(
       avisoSenha = { por: user.senha_redefinida_por, em: user.senha_redefinida_em };
       userStmts.avisoVisto.run(Date.now(), user.id);
     }
-    res.json({ user: { id: user.id, name: user.name }, avisoSenha });
+    res.json({ user: usuarioPublico(user), avisoSenha, ...matrizPublica() });
   })
 );
 
@@ -307,28 +340,103 @@ api.use(requireAuth);
 
 // ---------- usuários ----------
 
+/** Lista da equipe: qualquer perfil vê (só o administrador muda). Sem hash de senha. */
 api.get('/users', (_req, res) => {
-  res.json(userStmts.listUsers.all());
+  res.json(userStmts.listUsers.all().map(memberRow));
 });
 
-/** Cria membro sem abrir sessão nem trocar o cookie de quem criou. Guarda quem criou. */
+/** Perfil do corpo: ausente → padrão (técnico); fora da lista → 400. */
+function parseRole(v, fallback = PERFIL_PADRAO) {
+  if (v === undefined || v === null || v === '') return fallback;
+  if (!PERFIL_IDS.includes(v)) throw new HttpError(400, 'Perfil inválido (administrador, técnico, bolsista ou só consulta)', { code: 'perfil_invalido' });
+  return v;
+}
+
+function assertNomeLivre(name) {
+  const ex = userStmts.userByName.get(name);
+  if (!ex) return;
+  throw new HttpError(
+    409,
+    ex.ativo ? 'Já existe um usuário com esse nome' : `${ex.name} já existe e está desativado: reative o acesso em vez de criar outro.`,
+    { code: 'usuario_existe', desativado: !ex.ativo }
+  );
+}
+
+/** Cria membro (com o perfil escolhido) sem abrir sessão nem trocar o cookie de quem criou. Guarda quem criou. */
 api.post(
   '/users',
+  exige('membros.gerenciar'),
   h(async (req, res) => {
     const name = parseUserName(req.body?.name);
     const password = parseNewPassword(req.body?.password);
-    if (userStmts.userByName.get(name)) {
-      throw new HttpError(409, 'Já existe um usuário com esse nome', { code: 'usuario_existe' });
-    }
+    const role = parseRole(req.body?.role);
+    assertNomeLivre(name);
     const hash = await hashPassword(password);
     const now = Date.now();
     const id = db.transaction(() => {
-      if (userStmts.userByName.get(name)) {
-        throw new HttpError(409, 'Já existe um usuário com esse nome', { code: 'usuario_existe' });
-      }
-      return userStmts.insertUser.run(name, hash, now, req.user.name).lastInsertRowid;
+      assertNomeLivre(name);
+      return userStmts.insertUser.run(name, hash, now, req.user.name, role).lastInsertRowid;
     })();
-    res.status(201).json({ id, name, createdAt: now, criadoPor: req.user.name, senhaRedefinidaPor: '', senhaRedefinidaEm: null });
+    console.log(`Membro ${name} criado por ${req.user.name} (perfil ${perfilLabel(role)})`);
+    res.status(201).json(memberRow(userStmts.memberById.get(id)));
+  })
+);
+
+/**
+ * Muda o perfil e/ou desativa/reativa um membro: { role?, ativo? }. Só administrador.
+ * Ninguém muda o próprio perfil nem se desativa; nunca fica zero administrador ativo. Desativar apaga
+ * as sessões da pessoa na hora (ela cai em todos os aparelhos); o nome continua no histórico.
+ */
+api.patch(
+  '/users/:id',
+  exige('membros.gerenciar'),
+  h((req, res) => {
+    const b = req.body ?? {};
+    if (b.ativo !== undefined && typeof b.ativo !== 'boolean') {
+      throw new HttpError(400, 'ativo: use true ou false', { code: 'ativo_invalido' });
+    }
+    const out = db.transaction(() => {
+      const target = userStmts.userById.get(parseId(req.params.id));
+      if (!target) throw new HttpError(404, 'Usuário não encontrado');
+      const role = parseRole(b.role, target.role);
+      const ativo = b.ativo === undefined ? !!target.ativo : b.ativo;
+      const mudaRole = role !== target.role;
+      const mudaAtivo = ativo !== !!target.ativo;
+      if (!mudaRole && !mudaAtivo) return { member: memberRow(userStmts.memberById.get(target.id)), mudou: [] };
+      if (target.id === req.user.id) {
+        throw new HttpError(
+          400,
+          mudaAtivo ? 'Você não pode desativar a sua própria conta.' : 'Você não pode mudar o seu próprio perfil. Peça a outro administrador.',
+          { code: 'proprio_usuario' }
+        );
+      }
+      // o alvo deixa de ser administrador ativo? então precisa sobrar outro
+      const eraAdminAtivo = target.role === 'admin' && !!target.ativo;
+      const seguraAdminAtivo = role === 'admin' && ativo;
+      if (eraAdminAtivo && !seguraAdminAtivo && userStmts.adminsAtivos.get().n <= 1) {
+        throw new HttpError(409, 'É preciso ter pelo menos um administrador ativo. Promova outra pessoa antes.', {
+          code: 'ultimo_admin',
+        });
+      }
+      const mudou = [];
+      if (mudaRole) {
+        userStmts.setRole.run(role, target.id);
+        mudou.push(`perfil ${perfilLabel(target.role)} → ${perfilLabel(role)}`);
+      }
+      if (mudaAtivo) {
+        if (ativo) {
+          userStmts.reativar.run(target.id);
+          mudou.push('acesso reativado');
+        } else {
+          userStmts.desativar.run(req.user.name, Date.now(), target.id);
+          userStmts.deleteSessionsOf.run(target.id);
+          mudou.push('acesso desativado');
+        }
+      }
+      return { member: memberRow(userStmts.memberById.get(target.id)), mudou, nome: target.name };
+    })();
+    if (out.mudou.length) console.log(`Membro ${out.nome}: ${out.mudou.join(', ')} por ${req.user.name}`);
+    res.json(out.member);
   })
 );
 
@@ -338,6 +446,7 @@ api.post(
  */
 api.patch(
   '/users/:id/password',
+  exige('membros.gerenciar'),
   h(async (req, res) => {
     const target = userStmts.userById.get(parseId(req.params.id));
     if (!target) throw new HttpError(404, 'Usuário não encontrado');
@@ -367,6 +476,7 @@ api.patch(
 /** Troca a própria senha (exige a atual). Mantém esta sessão e encerra as outras. */
 api.patch(
   '/me/password',
+  qualquerPerfil,
   h(async (req, res) => {
     const me = userStmts.userById.get(req.user.id);
     if (!(await conferirSenha(req, me.name, me, String(req.body?.current ?? '')))) {
@@ -391,6 +501,7 @@ api.get('/settings', (_req, res) => {
 
 api.put(
   '/settings',
+  exige('setor.renomear'),
   h((req, res) => {
     if (req.body?.orgName !== undefined) {
       const orgName = parseText(req.body.orgName, 'Nome do setor', 80);
@@ -409,6 +520,7 @@ api.get('/items', (_req, res) => {
 
 api.post(
   '/items',
+  exige('estoque.registrar'),
   h((req, res) => {
     const b = req.body ?? {};
     const name = parseText(b.name, 'Nome', 200);
@@ -491,9 +603,14 @@ function assertNotChangedMeanwhile(ex, b) {
   }
 }
 
-/** Edição cadastral. Grava kind='edicao' com a diferença legível; nada mudou → não grava. */
+/**
+ * Edição cadastral. Grava kind='edicao' com a diferença legível; nada mudou → não grava.
+ * Local, conservação e observação: quem pode 'estoque.localObs' (bolsista também). Nome, categoria,
+ * mínimo, unidade, patrimônios e reposição: só quem pode 'estoque.cadastro' (confere o que MUDA).
+ */
 api.patch(
   '/items/:id',
+  exige('estoque.localObs'),
   h((req, res) => {
     const b = req.body ?? {};
     const result = db.transaction(() => {
@@ -513,6 +630,17 @@ api.patch(
         now: Date.now(),
       };
       if (!next.name) throw new HttpError(400, 'Informe o nome do item');
+      if (
+        !pode(req.user, 'estoque.cadastro') &&
+        (next.name !== ex.name ||
+          next.category !== ex.category ||
+          next.min !== ex.min ||
+          next.unit !== ex.unit ||
+          next.patrimonios !== ex.patrimonios ||
+          next.reporFlag !== ex.repor_flag)
+      ) {
+        throw new SemPermissaoError(req.user, 'estoque.cadastro');
+      }
       if (normalizeName(next.name) !== normalizeName(ex.name)) assertNoDuplicate(next.name, ex.id);
 
       const diff = [];
@@ -550,6 +678,7 @@ api.patch(
 /** +/− do dia a dia (inalterado): kind='mov', limitado a zero. */
 api.post(
   '/items/:id/adjust',
+  exige('estoque.ajustar'),
   h((req, res) => {
     const delta = parseIntOr(req.body?.delta, NaN);
     if (!Number.isFinite(delta)) throw new HttpError(400, 'Ajuste inválido');
@@ -575,6 +704,7 @@ api.post(
 /** Registrar material encontrado: SOMA nas três quantidades. */
 api.post(
   '/items/:id/registrar',
+  exige('estoque.registrar'),
   h((req, res) => {
     const b = req.body ?? {};
     const uso = parseCount(b.uso, 'Em condições de uso');
@@ -633,6 +763,7 @@ api.post(
  */
 api.post(
   '/items/:id/estado',
+  exige('estoque.situacao'),
   h((req, res) => {
     const b = req.body ?? {};
     const conservacao = parseConservacao(b.conservacao);
@@ -695,6 +826,7 @@ api.post(
 const LOTE_ACOES = ['local', 'categoria', 'repor', 'descarte'];
 api.post(
   '/items/lote',
+  exige('estoque.lote'),
   h((req, res) => {
     const b = req.body ?? {};
     const acao = String(b.acao ?? '');
@@ -755,6 +887,7 @@ api.post(
  */
 api.post(
   '/items/:id/desfazer',
+  exige('desfazer'),
   h((req, res) => {
     const out = db.transaction(() => {
       const it = getItemOr404(req.params.id);
@@ -934,6 +1067,7 @@ api.get('/levantamentos/atual', (_req, res) => {
 
 api.post(
   '/levantamentos',
+  exige('levantamento.gerenciar'),
   h((req, res) => {
     const titulo = parseText(req.body?.titulo, 'Título', 120) || defaultTitulo();
     res.status(201).json(startLevantamento(titulo, req.user.name));
@@ -956,6 +1090,7 @@ api.get(
 
 api.post(
   '/levantamentos/:id/encerrar',
+  exige('levantamento.gerenciar'),
   h(async (req, res) => {
     const lev = getLevOr404(req.params.id);
     res.json(await closeLevantamento(lev.id, req.user.name));
@@ -989,6 +1124,7 @@ const setFotoTs = db.prepare('UPDATE items SET foto_ts = ?, updated_at = ? WHERE
 /** PUT /items/:id/foto?tam=mini|grande — envie a mini primeiro; a grande publica a foto (foto_ts). */
 api.put(
   '/items/:id/foto',
+  exige('estoque.foto'),
   express.raw({ type: ['image/jpeg', 'application/octet-stream'], limit: '6mb' }),
   h((req, res) => {
     const item = getItemOr404(req.params.id);
@@ -1030,6 +1166,7 @@ api.get(
 
 api.delete(
   '/items/:id/foto',
+  exige('estoque.foto'),
   h((req, res) => {
     const item = getItemOr404(req.params.id);
     if (item.foto_ts == null) return res.json({ item: itemRow(item), movement: null });
@@ -1072,11 +1209,11 @@ api.get(
 
 // ---------- empréstimos e Active Directory ----------
 
-registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote });
+registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote, exige });
 
 // ---------- backup (menu do usuário → Backup) ----------
 
-registrarRotasBackup(api, { h, HttpError });
+registrarRotasBackup(api, { h, HttpError, exige });
 
 // ---------- erros ----------
 

@@ -2,7 +2,8 @@
 // até quando, e o que voltou (bom, com defeito, perdido). As unidades emprestadas saem de "em uso" e
 // voltam para "em uso" ou "com defeito" na devolução; o total do item continua contando o que está fora.
 import { db } from './db.js';
-import { stmts, itemRow, recordMovement } from './model.js';
+import { stmts, itemRow, recordMovement, UNDO_MS } from './model.js';
+import { pode } from './permissoes.js';
 import { adConfig, adConfigurado, adPulado, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
 import { normalizeName } from './normalize.js';
 
@@ -168,7 +169,7 @@ const fmtData = (ms) => new Date(ms).toLocaleDateString('pt-BR');
 
 // ---------------------------------------------------------------- rotas
 
-export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote }) {
+export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote, exige }) {
   const parseQtd = (v, label) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < 0 || n > 100000) throw new HttpError(400, `${label}: número inteiro ≥ 0`, { code: 'quantidade_invalida' });
@@ -278,6 +279,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   api.get('/ad/config', (_req, res) => res.json({ ...adConfig(), suspenso: adPulado() }));
   api.put(
     '/ad/config',
+    exige('ad.configurar'),
     h((req, res) => {
       const b = req.body ?? {};
       if (b.url && !/^ldaps?:\/\/[^\s]+$/i.test(String(b.url).trim())) {
@@ -291,6 +293,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   );
   api.post(
     '/ad/testar',
+    exige('ad.configurar'),
     h(async (req, res) => {
       if (!adConfigurado()) throw new HttpError(400, 'Preencha o endereço e a base de busca primeiro', { code: 'ad_nao_configurado' });
       try {
@@ -321,6 +324,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   /** { pessoa, itens: [{itemId, qtd, tombos}], prazo (ms), finalidade } */
   api.post(
     '/emprestimos',
+    exige('emprestimo.criar'),
     h((req, res) => {
       const b = req.body ?? {};
       const now = Date.now();
@@ -395,6 +399,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   /** { linhas: [{id, ok, defeito, perdido}], observacao } — devolução total ou parcial */
   api.post(
     '/emprestimos/:id/devolver',
+    exige('emprestimo.devolver'),
     h((req, res) => {
       const b = req.body ?? {};
       const obs = parseNote(b.observacao);
@@ -449,6 +454,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   /** { prazo } */
   api.post(
     '/emprestimos/:id/renovar',
+    exige('emprestimo.renovar'),
     h((req, res) => {
       const now = Date.now();
       const out = db.transaction(() => {
@@ -467,6 +473,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   /** Vincular, trocar ou tirar o(a) professor(a) responsável: { responsavel: {...} | null } */
   api.put(
     '/emprestimos/:id/responsavel',
+    exige('emprestimo.responsavel'),
     h((req, res) => {
       const now = Date.now();
       const out = db.transaction(() => {
@@ -486,9 +493,20 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     })
   );
 
+  /**
+   * Quem não pode cancelar (bolsista) ainda pode DESFAZER o empréstimo que acabou de registrar: o
+   * próprio, em até 10 minutos (o "Desfazer" do aviso usa esta rota).
+   */
+  const desfazendoProprio = (req) => {
+    if (!pode(req.user, 'desfazer')) return false;
+    const e = q.emp.get(Number.parseInt(req.params.id, 10));
+    return !!e && e.criado_por === req.user.name && Date.now() - e.saiu_em <= UNDO_MS;
+  };
+
   /** Registrado por engano: devolve tudo ao estoque. Só sem devolução registrada. */
   api.post(
     '/emprestimos/:id/cancelar',
+    exige('emprestimo.cancelar', { ou: desfazendoProprio }),
     h((req, res) => {
       const now = Date.now();
       const motivo = parseNote(req.body?.motivo);
@@ -517,6 +535,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
   /** Anotação ou registro de cobrança: { tipo: 'nota' | 'cobranca', detalhe } */
   api.post(
     '/emprestimos/:id/eventos',
+    exige('emprestimo.anotar'),
     h((req, res) => {
       const e = getEmp(req.params.id);
       const tipo = req.body?.tipo === 'cobranca' ? 'cobranca' : 'nota';

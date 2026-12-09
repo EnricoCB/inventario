@@ -4,6 +4,7 @@ import { LogoMark } from './Logo';
 import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { ClosingDiv, Exit } from './Motion';
+import { usePerm } from '../permissoes';
 
 export type View = 'estoque' | 'emprestimos' | 'relatorios';
 export type Theme = 'auto' | 'light' | 'dark';
@@ -64,6 +65,7 @@ const initialsOf = (name: string) =>
  * + barra de abas embaixo com o botão Registrar no meio (o polegar alcança).
  */
 export function Header(p: Props) {
+  const perm = usePerm();
   const [menuPos, setMenuPos] = useState<{ x: number; y: number; up: boolean } | null>(null);
   const [theme, setTheme] = useState<Theme>(readTheme);
 
@@ -100,6 +102,10 @@ export function Header(p: Props) {
   };
 
   const initials = initialsOf(p.user.name);
+  const podeRegistrar = perm.pode('estoque.registrar');
+  const podeEmprestar = perm.pode('emprestimo.criar');
+  // botão do meio da barra de abas (celular): some para quem não registra nem empresta
+  const fab = p.view === 'emprestimos' ? podeEmprestar : podeRegistrar;
   const nav = (v: View, label: string, icon: Parameters<typeof Icon>[0]['name'], extra?: React.ReactNode) => (
     <button
       type="button"
@@ -125,13 +131,27 @@ export function Header(p: Props) {
           </div>
         </div>
         {p.view === 'emprestimos' ? (
-          <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo}>
-            <Icon name="plus" /> Novo empréstimo
-          </button>
+          podeEmprestar && (
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo}>
+              <Icon name="plus" /> Novo empréstimo
+            </button>
+          )
         ) : (
-          <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
-            <Icon name="plus" /> Registrar item
-          </button>
+          podeRegistrar && (
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
+              <Icon name="plus" /> Registrar item
+            </button>
+          )
+        )}
+        {!podeRegistrar && !podeEmprestar && (
+          <div className="sidebar-perfil" title={`Seu perfil: ${perm.perfil}`}>
+            <Icon name="lock" size={14} />
+            <span>
+              <b>{perm.perfil}</b>
+              <br />
+              Você vê tudo, sem alterar.
+            </span>
+          </div>
         )}
         <nav className="side-nav" aria-label="Seções">
           {nav('estoque', 'Estoque', 'box', p.lowCount > 0 && <span className="tab-count red">{p.lowCount}</span>)}
@@ -160,20 +180,21 @@ export function Header(p: Props) {
           </span>
         </button>
       </header>
-      <nav className="tabbar" aria-label="Seções">
+      <nav className={`tabbar${fab ? '' : ' sem-fab'}`} aria-label="Seções">
         {nav('estoque', 'Estoque', 'box')}
         {nav('emprestimos', 'Empréstimos', 'loan', p.atrasados > 0 && <span className="tab-badge">{p.atrasados}</span>)}
-        {p.view === 'emprestimos' ? (
-          <button type="button" className="fab" onClick={p.onNovoEmprestimo} aria-label="Novo empréstimo">
-            <Icon name="plus" />
-            <span>Emprestar</span>
-          </button>
-        ) : (
-          <button type="button" className="fab" onClick={p.onRegistrar} aria-label="Registrar item">
-            <Icon name="plus" />
-            <span>Registrar</span>
-          </button>
-        )}
+        {fab &&
+          (p.view === 'emprestimos' ? (
+            <button type="button" className="fab" onClick={p.onNovoEmprestimo} aria-label="Novo empréstimo">
+              <Icon name="plus" />
+              <span>Emprestar</span>
+            </button>
+          ) : (
+            <button type="button" className="fab" onClick={p.onRegistrar} aria-label="Registrar item">
+              <Icon name="plus" />
+              <span>Registrar</span>
+            </button>
+          ))}
         {nav('relatorios', 'Relatórios', 'chart')}
         <button type="button" className="tab" onClick={openMenu} aria-label="Mais opções">
           <Icon name="more" />
@@ -194,18 +215,22 @@ export function Header(p: Props) {
               <span className="avatar lg">{initials}</span>
               <div className="user-menu-who">
                 <div className="user-menu-name">{p.user.name}</div>
-                <div className="user-menu-sub">conectado{p.orgName ? ` · ${p.orgName}` : ''}</div>
+                <div className="user-menu-sub">
+                  <span className={`perfil-badge perfil-${perm.role}`}>{perm.perfil}</span>
+                  {p.orgName ? ` ${p.orgName}` : ''}
+                </div>
               </div>
             </div>
             {(
               [
-                ['Membros da equipe', p.onMembros, 'users'],
-                ['Trocar minha senha', p.onTrocarSenha, 'key'],
-                ['Nome do setor', p.onNomeSetor, 'tag'],
-                ['Active Directory', p.onAd, 'settings'],
-                ['Backup', p.onBackup, 'server'],
+                // a lista da equipe todos veem (só o administrador muda); o resto aparece para quem pode usar
+                ['Membros da equipe', p.onMembros, 'users', true],
+                ['Trocar minha senha', p.onTrocarSenha, 'key', true],
+                ['Nome do setor', p.onNomeSetor, 'tag', perm.pode('setor.renomear')],
+                ['Active Directory', p.onAd, 'settings', perm.pode('ad.configurar')],
+                ['Backup', p.onBackup, 'server', perm.pode('backup.ver')],
               ] as const
-            ).map(([label, fn, icon]) => (
+            ).filter((m) => m[3]).map(([label, fn, icon]) => (
               <button
                 key={label}
                 role="menuitem"
@@ -437,6 +462,7 @@ function FiltersSheet(
     onClose: () => void;
   }
 ) {
+  const podeLote = usePerm().pode('estoque.lote');
   const opt = (active: boolean, label: string, onClick: () => void, key: string) => (
     <button key={key} type="button" className={`opt-row${active ? ' active' : ''}`} aria-pressed={active} onClick={onClick}>
       <span>{label}</span>
@@ -505,7 +531,10 @@ function FiltersSheet(
         >
           <Icon name="checkSquare" /> Selecionar vários itens
         </button>
-        <div className="field-hint">Para mudar local, categoria ou mandar para descarte de uma vez. Dica: segure o dedo num item.</div>
+        <div className="field-hint">
+          {podeLote ? 'Para mudar local, categoria ou mandar para descarte de uma vez.' : 'Para imprimir etiquetas de vários itens.'} Dica:
+          segure o dedo num item.
+        </div>
       </div>
     </Sheet>
   );

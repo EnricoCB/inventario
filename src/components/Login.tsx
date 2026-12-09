@@ -1,15 +1,15 @@
 import { LogoMark } from './Logo';
 import { useState } from 'react';
 import { api, ApiError } from '../api';
-import type { AvisoSenha, User } from '../types';
+import type { AvisoSenha, PerfilInfo, User } from '../types';
 import { MIN_PASSWORD } from '../types';
 
 interface Props {
   hasUsers: boolean;
   /** primeiro acesso de outro aparelho (não é o próprio servidor): pede o código de configuração */
   precisaCodigo?: boolean;
-  /** avisoSenha: a senha foi redefinida por outra pessoa desde o último login */
-  onLogin: (user: User, avisoSenha?: AvisoSenha | null) => void;
+  /** avisoSenha: a senha foi redefinida por outra pessoa desde o último login; perfis: explicação de cada perfil */
+  onLogin: (user: User, avisoSenha: AvisoSenha | null, perfis: PerfilInfo[]) => void;
 }
 
 /**
@@ -41,11 +41,11 @@ export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
     setBusy(true);
     try {
       if (firstAccess) {
-        const { user } = await api.register(name.trim(), password, pedeCodigo ? codigo.replace(/\D/g, '') : undefined);
-        onLogin(user);
+        const { user, perfis } = await api.register(name.trim(), password, pedeCodigo ? codigo.replace(/\D/g, '') : undefined);
+        onLogin(user, null, perfis ?? []);
       } else {
-        const { user, avisoSenha } = await api.login(name.trim(), password);
-        onLogin(user, avisoSenha);
+        const { user, avisoSenha, perfis } = await api.login(name.trim(), password);
+        onLogin(user, avisoSenha, perfis ?? []);
       }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'cadastro_fechado') {

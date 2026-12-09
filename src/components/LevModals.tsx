@@ -250,7 +250,8 @@ interface AndamentoProps {
   lev: Lev;
   andamento: Andamento | null;
   items: Item[];
-  onEncerrar: () => void;
+  /** ausente: o perfil não pode encerrar (o botão some) */
+  onEncerrar?: () => void;
   onClose: () => void;
   onAuthError: (err: unknown) => void;
 }
@@ -271,9 +272,11 @@ export function AndamentoModal({ lev, andamento, items, onEncerrar, onClose, onA
           <button type="button" className="btn-cancel" onClick={onClose}>Fechar</button>
           <div className="sheet-foot-spacer" />
           <a className="btn-secondary btn-link" href={downloads.levPlanilha(lev.id)} download>Baixar planilha</a>
-          <button type="button" className="btn-save" onClick={onEncerrar}>
-            Encerrar<span className="only-desktop"> levantamento</span>
-          </button>
+          {onEncerrar && (
+            <button type="button" className="btn-save" onClick={onEncerrar}>
+              Encerrar<span className="only-desktop"> levantamento</span>
+            </button>
+          )}
         </>
       }
     >

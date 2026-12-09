@@ -1,4 +1,4 @@
-import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, MovResumo, Pessoa, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -126,22 +126,31 @@ export const cursorDe = (m: Pick<Movement, 'ts' | 'id'>) => `${m.ts}:${m.id}`;
 export const api = {
   // auth
   /** precisaCodigo: sem usuários e o aparelho não é o próprio servidor → o primeiro acesso pede o código */
-  me: () => request<{ user: User | null; hasUsers: boolean; precisaCodigo?: boolean }>('/auth/me'),
-  /** 429 'muitas_tentativas' depois de 5 erros seguidos (por aparelho e por nome) */
+  /** user traz o perfil, as permissões e os motivos das recusas; perfis = explicação de cada perfil */
+  me: () => request<{ user: User | null; hasUsers: boolean; perfis: PerfilInfo[]; precisaCodigo?: boolean }>('/auth/me'),
+  /**
+   * 429 'muitas_tentativas' depois de 5 erros seguidos (por aparelho e por nome); 403
+   * 'acesso_desativado' quando a senha confere mas o acesso foi desativado.
+   */
   login: (name: string, password: string) =>
-    post<{ user: User; avisoSenha: AvisoSenha | null }>('/auth/login', { name, password }),
+    post<{ user: User; avisoSenha: AvisoSenha | null; perfis: PerfilInfo[] }>('/auth/login', { name, password }),
   /**
    * Só funciona sem nenhum usuário (primeiro acesso); senão 403 'cadastro_fechado'. De outro aparelho
    * exige o código de configuração do console do servidor (403 'codigo_invalido').
    */
   register: (name: string, password: string, codigo?: string) =>
-    post<{ user: User }>('/auth/register', { name, password, ...(codigo ? { codigo } : {}) }),
+    post<{ user: User; perfis: PerfilInfo[] }>('/auth/register', { name, password, ...(codigo ? { codigo } : {}) }),
   logout: () => post<{ ok: true }>('/auth/logout'),
 
   // usuários
   users: () => request<Member[]>('/users'),
-  /** Cria membro sem trocar a sessão de quem criou. */
-  createUser: (name: string, password: string) => post<Member>('/users', { name, password }),
+  /** Cria membro (com o perfil; padrão técnico) sem trocar a sessão de quem criou. Só administrador. */
+  createUser: (name: string, password: string, role?: Perfil) => post<Member>('/users', { name, password, role }),
+  /**
+   * Muda o perfil e/ou desativa/reativa (só administrador). 400 'proprio_usuario' (a si mesmo),
+   * 409 'ultimo_admin' (ficaria sem administrador ativo).
+   */
+  updateUser: (id: number, data: { role?: Perfil; ativo?: boolean }) => patch<Member>(`/users/${id}`, data),
   /** minhaSenha = a senha de quem está redefinindo (400 'senha_incorreta' se não confere) */
   resetPassword: (id: number, password: string, minhaSenha: string) =>
     patch<{ ok: true; senhaRedefinidaPor: string; senhaRedefinidaEm: number }>(`/users/${id}/password`, { password, minhaSenha }),

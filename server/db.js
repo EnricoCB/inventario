@@ -244,6 +244,32 @@ addColumn('users', 'senha_redefinida_por', "TEXT NOT NULL DEFAULT ''");
 addColumn('users', 'senha_redefinida_em', 'INTEGER');
 addColumn('users', 'senha_aviso_visto_em', 'INTEGER');
 
+// ---------- perfis de acesso e desativar membro (aditivo e idempotente) ----------
+// role: 'admin' | 'tecnico' | 'bolsista' | 'consulta' (matriz em permissoes.js). Na primeira vez que a
+// coluna aparece, quem já existia vira técnico e o usuário mais antigo (menor id) vira administrador:
+// ninguém fica trancado e alguém continua podendo gerenciar a equipe. Só nessa vez (depois, quem decide
+// é o administrador). ativo = 0: não entra e as sessões caem; o nome continua no histórico.
+db.transaction(() => {
+  const novaRole = !hasColumn('users', 'role');
+  addColumn('users', 'role', "TEXT NOT NULL DEFAULT 'tecnico'");
+  if (novaRole) {
+    const r = db.prepare("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users)").run();
+    if (r.changes) console.log('Perfis de acesso: o primeiro usuário cadastrado virou Administrador; os demais, Técnico.');
+  }
+  addColumn('users', 'ativo', 'INTEGER NOT NULL DEFAULT 1');
+  addColumn('users', 'desativado_por', "TEXT NOT NULL DEFAULT ''");
+  addColumn('users', 'desativado_em', 'INTEGER');
+  // rede de segurança: há contas ativas mas nenhum administrador ativo (banco mexido à mão, por
+  // exemplo) → a conta ativa mais antiga vira administradora, para alguém poder gerenciar a equipe
+  const ativos = db.prepare('SELECT COUNT(*) AS n FROM users WHERE ativo = 1').get().n;
+  const admins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE ativo = 1 AND role = 'admin'").get().n;
+  if (ativos > 0 && admins === 0) {
+    const u = db.prepare('SELECT id, name FROM users WHERE ativo = 1 ORDER BY id LIMIT 1').get();
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(u.id);
+    console.warn(`Perfis de acesso: nenhum administrador ativo; ${u.name} passou a ser Administrador.`);
+  }
+})();
+
 // ---------- configurações ----------
 
 export function getSetting(key, fallback = '') {

@@ -43,9 +43,10 @@ const TOQUE_MS = 60 * 60 * 1000;
 const sessStmts = {
   insert: db.prepare('INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?, ?, ?, ?)'),
   byToken: db.prepare(
-    `SELECT s.created_at AS createdAt, COALESCE(s.last_seen, s.created_at) AS lastSeen, u.id, u.name
+    `SELECT s.created_at AS createdAt, COALESCE(s.last_seen, s.created_at) AS lastSeen, u.id, u.name, u.role, u.ativo
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`
   ),
+  deleteOfUser: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
   touch: db.prepare('UPDATE sessions SET last_seen = ? WHERE token = ?'),
   delete: db.prepare('DELETE FROM sessions WHERE token = ?'),
   prune: db.prepare('DELETE FROM sessions WHERE COALESCE(last_seen, created_at) < ? OR created_at < ?'),
@@ -74,13 +75,18 @@ export function destroySession(token) {
 }
 
 /**
- * Sessão válida → { id, name, renovar } (renovar = segundos do cookie novo, quando last_seen foi
- * atualizado agora). Vencida → apaga e devolve null.
+ * Sessão válida → { id, name, role, renovar } (renovar = segundos do cookie novo, quando last_seen foi
+ * atualizado agora). Vencida → apaga e devolve null. Membro desativado → apaga as sessões dele e null
+ * (a desativação já apaga; isto cobre qualquer sessão que tenha escapado).
  */
 export function sessionForToken(token, now = Date.now()) {
   if (!token) return null;
   const s = sessStmts.byToken.get(token);
   if (!s) return null;
+  if (!s.ativo) {
+    sessStmts.deleteOfUser.run(s.id);
+    return null;
+  }
   if (now - s.lastSeen > SESSAO_INATIVA_MS || now - s.createdAt > SESSAO_MAX_MS) {
     sessStmts.delete.run(token);
     return null;
@@ -90,7 +96,7 @@ export function sessionForToken(token, now = Date.now()) {
     sessStmts.touch.run(now, token);
     renovar = maxAgeSeg(s.createdAt, now);
   }
-  return { id: s.id, name: s.name, renovar };
+  return { id: s.id, name: s.name, role: s.role, renovar };
 }
 
 const COOKIE_NAME = 'estoque_session';
@@ -121,7 +127,7 @@ export function requireAuth(req, res, next) {
   const s = sessionForToken(token);
   if (!s) return res.status(401).json({ error: 'Não autenticado' });
   if (s.renovar != null) setSessionCookie(res, token, s.renovar);
-  req.user = { id: s.id, name: s.name };
+  req.user = { id: s.id, name: s.name, role: s.role };
   next();
 }
 

@@ -9,6 +9,7 @@ import { ItemBadges } from './EstoqueView';
 import { CameraIcon, FotoPickButton, FotoViewer } from './Foto';
 import { Icon } from './Icons';
 import { Exit, useClosing } from './Motion';
+import { SemPermissao, usePerm } from '../permissoes';
 
 /** conflict: 409 'alterado' — outra pessoa mudou estes campos enquanto a pessoa editava. */
 export type DrawerSaveResult = { ok: boolean; conflict?: { item: Item; campos: string[] } };
@@ -117,6 +118,12 @@ export function ItemDrawer({
   onClose,
 }: Props) {
   const closing = useClosing();
+  const perm = usePerm();
+  // o que este perfil pode mexer aqui (o servidor confere de novo)
+  const podeCadastro = perm.pode('estoque.cadastro');
+  const podeLocalObs = perm.pode('estoque.localObs');
+  const podeFoto = perm.pode('estoque.foto');
+  const podeAlgo = perm.pode('estoque.registrar') || perm.pode('estoque.situacao') || perm.pode('emprestimo.criar');
   const [fotoBusy, setFotoBusy] = useState(false);
   // com quem estão as unidades emprestadas (busca quando há algo fora)
   const [comQuem, setComQuem] = useState<Awaited<ReturnType<typeof api.comQuemEsta>>>([]);
@@ -271,19 +278,23 @@ export function ItemDrawer({
               <button type="button" className="drawer-foto-img" onClick={() => setFotoOpen(true)} aria-label="Ampliar foto">
                 <img src={fotoUrl(item)} alt={item.name} />
               </button>
-              <div className="drawer-foto-actions">
-                <FotoPickButton className="link-btn" disabled={fotoBusy} onFile={(f) => foto(f)}>
-                  {fotoBusy ? 'Enviando…' : 'Trocar foto'}
-                </FotoPickButton>
-                <button type="button" className="link-btn danger" disabled={fotoBusy} onClick={() => foto(null)}>
-                  Remover foto
-                </button>
-              </div>
+              {podeFoto && (
+                <div className="drawer-foto-actions">
+                  <FotoPickButton className="link-btn" disabled={fotoBusy} onFile={(f) => foto(f)}>
+                    {fotoBusy ? 'Enviando…' : 'Trocar foto'}
+                  </FotoPickButton>
+                  <button type="button" className="link-btn danger" disabled={fotoBusy} onClick={() => foto(null)}>
+                    Remover foto
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
-            <FotoPickButton className="drawer-foto-add" disabled={fotoBusy} onFile={(f) => foto(f)}>
-              <CameraIcon /> {fotoBusy ? 'Enviando foto…' : 'Adicionar foto'}
-            </FotoPickButton>
+            podeFoto && (
+              <FotoPickButton className="drawer-foto-add" disabled={fotoBusy} onFile={(f) => foto(f)}>
+                <CameraIcon /> {fotoBusy ? 'Enviando foto…' : 'Adicionar foto'}
+              </FotoPickButton>
+            )
           )}
           <Exit show={fotoOpen && item.fotoTs != null}>
             <FotoViewer src={fotoUrl(item)} alt={item.name} onClose={() => setFotoOpen(false)} />
@@ -374,26 +385,41 @@ export function ItemDrawer({
             </div>
           )}
 
-          <div className="acoes-item" role="group" aria-label="Ações do item">
-            <button type="button" className="acao" onClick={onRegistrar}>
-              <Icon name="plus" size={18} /> <span>Registrar mais</span>
-            </button>
-            <button type="button" className="acao" onClick={onAlterarSituacao}>
-              <Icon name="sliders" size={18} /> <span>Alterar situação</span>
-            </button>
-            <button type="button" className="acao" onClick={onEmprestar} disabled={item.qty < 1} title={item.qty < 1 ? 'Nenhuma unidade em uso para emprestar' : 'Emprestar este item'}>
-              <Icon name="loan" size={18} /> <span>Emprestar</span>
-            </button>
+          <div className={`acoes-item${podeAlgo ? '' : ' so-etiqueta'}`} role="group" aria-label="Ações do item">
+            {perm.pode('estoque.registrar') && (
+              <button type="button" className="acao" onClick={onRegistrar}>
+                <Icon name="plus" size={18} /> <span>Registrar mais</span>
+              </button>
+            )}
+            {perm.pode('estoque.situacao') && (
+              <button type="button" className="acao" onClick={onAlterarSituacao}>
+                <Icon name="sliders" size={18} /> <span>Alterar situação</span>
+              </button>
+            )}
+            {perm.pode('emprestimo.criar') && (
+              <button type="button" className="acao" onClick={onEmprestar} disabled={item.qty < 1} title={item.qty < 1 ? 'Nenhuma unidade em uso para emprestar' : 'Emprestar este item'}>
+                <Icon name="loan" size={18} /> <span>Emprestar</span>
+              </button>
+            )}
             <button type="button" className="acao etq-btn" onClick={onEtiqueta} title="Imprimir etiqueta com QR">
               <Icon name="qr" size={18} /> <span>Etiqueta</span>
             </button>
           </div>
+          {!podeAlgo && <SemPermissao texto={`Seu perfil (${perm.perfil}) não pode alterar itens: só consultar e imprimir a etiqueta.`} />}
 
           <div className="drawer-section-title hist">Dados cadastrais</div>
-          <div className="drawer-form">
+          {/* bolsista: edita só local, conservação e observação (só consulta: o aviso de cima já explica) */}
+          {podeLocalObs && !podeCadastro && (
+            <SemPermissao
+              className="drawer-perm"
+              texto={`${perm.motivo('estoque.cadastro')} Local, conservação e observação você pode mudar.`}
+            />
+          )}
+          <div className={`drawer-form${podeLocalObs ? '' : ' so-leitura'}`}>
             <input
               className={`drawer-input${tried && !form.name.trim() ? ' invalid' : ''}`}
               value={form.name}
+              disabled={!podeCadastro}
               onChange={(e) => set({ name: e.target.value })}
               aria-label="Nome"
             />
@@ -401,6 +427,7 @@ export function ItemDrawer({
               <select
                 className="drawer-select"
                 value={form.category}
+                disabled={!podeCadastro}
                 onChange={(e) => set({ category: e.target.value })}
                 aria-label="Categoria"
               >
@@ -413,12 +440,13 @@ export function ItemDrawer({
                 inputMode="numeric"
                 pattern="[0-9]*"
                 value={form.min}
+                disabled={!podeCadastro}
                 onChange={(e) => set({ min: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                 placeholder="mín."
                 title="Estoque mínimo"
                 aria-label="Estoque mínimo"
               />
-              <select className="drawer-select" value={form.unit} onChange={(e) => set({ unit: e.target.value })} aria-label="Unidade">
+              <select className="drawer-select" value={form.unit} disabled={!podeCadastro} onChange={(e) => set({ unit: e.target.value })} aria-label="Unidade">
                 {UNITS.map((u) => (
                   <option key={u} value={u}>{u}</option>
                 ))}
@@ -429,13 +457,14 @@ export function ItemDrawer({
               <LocationInput
                 className="drawer-input"
                 value={form.location}
+                disabled={!podeLocalObs}
                 onChange={(v) => set({ location: v })}
                 options={locations}
               />
             </div>
             <div>
               <label className="field-label">Conservação</label>
-              <ConservacaoSeg value={form.conservacao} onChange={(v) => set({ conservacao: v })} />
+              <ConservacaoSeg value={form.conservacao} disabled={!podeLocalObs} onChange={(v) => set({ conservacao: v })} />
             </div>
             <div>
               <label className="field-label">
@@ -445,6 +474,7 @@ export function ItemDrawer({
                 className="drawer-textarea mono"
                 rows={Math.min(8, Math.max(2, pats.length + 1))}
                 value={form.patrimonios}
+                disabled={!podeCadastro}
                 maxLength={30000}
                 onChange={(e) => set({ patrimonios: e.target.value })}
                 placeholder={'4521 | SN 8H2K9 | não liga\ns/plaqueta | SN 7GQ1X'}
@@ -453,13 +483,14 @@ export function ItemDrawer({
             <input
               className="drawer-note-input"
               value={form.note}
+              disabled={!podeLocalObs}
               maxLength={2000}
               onChange={(e) => set({ note: e.target.value })}
               placeholder="Observação"
               aria-label="Observação"
             />
             <label className="check-row">
-              <input type="checkbox" checked={form.reporFlag} onChange={(e) => set({ reporFlag: e.target.checked })} />
+              <input type="checkbox" checked={form.reporFlag} disabled={!podeCadastro} onChange={(e) => set({ reporFlag: e.target.checked })} />
               Precisa de reposição/substituição
             </label>
             {conflictMsg ? (
@@ -472,7 +503,7 @@ export function ItemDrawer({
                 </div>
               )
             )}
-            {!dirty && saveRow}
+            {!dirty && podeLocalObs && saveRow}
           </div>
 
           <div className="drawer-section-title hist">Histórico</div>

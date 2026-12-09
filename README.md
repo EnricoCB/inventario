@@ -33,9 +33,9 @@ Para deixar rodando de vez numa máquina (inicia com o Windows/Linux e volta soz
 [Instalar na máquina virtual](#instalar-na-máquina-virtual).
 
 No primeiro acesso, o app pede para criar o primeiro usuário (nome + senha de pelo menos
-6 caracteres). Depois disso o auto-cadastro fecha: as contas das outras pessoas são criadas
-por quem já tem acesso, em **Membros da equipe** (menu do usuário). Cada registro fica no
-histórico com o nome de quem fez.
+6 caracteres), que é o **administrador**. Depois disso o auto-cadastro fecha: as contas das outras
+pessoas são criadas pelo administrador, em **Membros da equipe** (menu do usuário), já com o
+[perfil de acesso](#perfis-de-acesso). Cada registro fica no histórico com o nome de quem fez.
 
 **Primeiro acesso de outro aparelho:** por segurança, a primeira conta só é criada sem código na
 própria máquina do servidor (`http://localhost:3001`). De outro aparelho, a tela pede o
@@ -216,6 +216,32 @@ mesma rede). Cada pessoa entra com o próprio login.
 O servidor já escuta em todas as interfaces e o login funciona em HTTP. Para usar outra porta,
 defina `PORT` (ex.: `set PORT=8080` antes do `npm start`) e libere essa porta no firewall.
 
+### Perfis de acesso
+
+Cada membro tem um perfil, escolhido pelo administrador ao criar o acesso (padrão: Técnico) e que pode
+ser mudado depois em **Membros da equipe**. O perfil vale na hora, também em quem já está conectado.
+
+| Perfil | Pode |
+|---|---|
+| **Administrador** | Tudo: criar membros, mudar perfil, redefinir senha, desativar/reativar, Active Directory, nome do setor, backup e toda a operação |
+| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo e backup manual |
+| **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar, devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
+| **Só consulta** | Ver estoque, empréstimos, relatórios e histórico, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
+
+Os botões que o perfil não usa somem ou ficam travados, com o motivo ("Seu perfil (Bolsista/estagiário)
+não pode fazer ações em lote."). Quem decide é o servidor: a mesma regra vale para qualquer acesso
+direto à API. O menu do usuário mostra o perfil de quem está conectado.
+
+- **Desativar membro** (quando termina a bolsa ou alguém sai da equipe): Membros da equipe →
+  **Desativar**. A pessoa sai na hora de todos os aparelhos e, ao tentar entrar, vê "Acesso desativado.
+  Fale com o administrador." O nome continua no histórico. **Reativar acesso** devolve a conta, com a
+  mesma senha e o mesmo perfil.
+- Ninguém muda o próprio perfil nem se desativa, e sempre sobra pelo menos um administrador ativo.
+  Para trocar de administrador, promova a outra pessoa primeiro.
+- **Ao atualizar** de uma versão sem perfis, o usuário mais antigo (o primeiro criado) vira
+  Administrador e os demais, Técnico (aparece no console: "Perfis de acesso: …"). Depois, ajuste os
+  perfis em Membros da equipe.
+
 ### Fuso horário
 
 Prazos dos empréstimos ("vence hoje", atrasos) e datas da planilha usam o fuso de **Mato Grosso do
@@ -231,7 +257,7 @@ da máquina certo (sincronizado com o servidor do domínio).
 - **Senha errada:** depois de **5 tentativas erradas** (no mesmo aparelho ou no mesmo nome), o
   login espera: "Muitas tentativas. Tente de novo em 1 min". A espera dobra a cada novo erro
   (até 1 hora) e zera quando a senha certa é digitada.
-- **Redefinir a senha de um colega** (Membros da equipe) pede também a **sua** senha. Fica
+- **Redefinir a senha de um colega** (Membros da equipe, só administrador) pede também a **sua** senha. Fica
   registrado quem redefiniu e quando (aparece na lista de membros), as sessões do colega caem e, no
   próximo login, ele vê o aviso "Sua senha foi redefinida por Ana em 09/12". A lista também mostra
   quem criou cada conta.
@@ -242,12 +268,13 @@ O levantamento conta tudo **do zero**: ao iniciar, as quantidades vão para zero
 soma de novo. Os valores anteriores ficam guardados no histórico e aparecem na planilha
 ("Antes × contado").
 
-1. **Prepare:** crie o acesso de cada pessoa em *Membros da equipe* e combine nomes curtos de
+1. **Prepare:** o administrador cria o acesso de cada pessoa em *Membros da equipe* (bolsistas com
+   o perfil Bolsista/estagiário: registram e contam, sem mexer no cadastro) e combinem nomes curtos de
    locais (ex.: `SERTI · Almoxarifado · Armário A`, `SERTI · Bancada`,
    `SERTI · Separados p/ defeito`). Se for contar em lugar sem rede, imprima a folha de
    levantamento em branco.
-2. **Inicie:** na tela Estoque (ou em Relatórios → Levantamentos), toque em
-   **Iniciar levantamento** e confirme o título.
+2. **Inicie** (técnico ou administrador): na tela Estoque (ou em Relatórios → Levantamentos), toque em
+   **Iniciar levantamento** e confirme o título. Encerrar também é com eles.
 3. **Divida:** cada pessoa fica com um local ou com algumas categorias, no próprio celular.
 4. **Registre** cada tipo de material com ele na mão: **Registrar item** → nome (o app sugere
    nomes padronizados e avisa se o item já existe — aí é só somar), quantos **em condições de
@@ -395,7 +422,8 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
   depois de anos de uso; o detalhe do item traz só o histórico dele (**Ver movimentações mais antigas**)
 - **Impressão:** "Solicitação de reposição de estoque" em papel branco com colunas
   Em estoque / Mínimo / Repor (mín.) e coluna "Qtde sugerida" em branco para preencher à mão
-- **Equipe:** membros da equipe, troca e redefinição de senha, nome do setor (padrão "SERTI")
+- **Equipe:** membros da equipe com perfil de acesso (administrador, técnico, bolsista, só consulta),
+  desativar/reativar, troca e redefinição de senha, nome do setor (padrão "SERTI")
 
 ## Estrutura
 
@@ -403,6 +431,7 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
 server/   API Express + SQLite
           index.js (porta, encerramento limpo), app.js, tz.js (fuso), log.js (log em arquivo),
           paths.js, backup.js, gzip.js, routes.js, auth.js (senhas, sessões, limite de tentativas),
+          permissoes.js (perfis de acesso: quem pode o quê),
           db.js (banco e migrações), model.js,
           levantamento.js, emprestimos.js, ad.js (Active Directory), export.js (planilha),
           normalize.js, vocab.js (+ vocab.exemplo.json), seed.js

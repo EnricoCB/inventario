@@ -5,6 +5,7 @@ import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { Exit, useClosing } from './Motion';
 import { LocationInput } from './fields';
+import { usePerm } from '../permissoes';
 
 interface Props {
   count: number;
@@ -24,6 +25,9 @@ type Pending = null | 'local' | 'categoria' | 'repor' | 'descarte';
 /** Barra de ações em lote (embaixo), com um painel curto para escolher o valor de cada ação. */
 export function BulkBar(p: Props) {
   const closing = useClosing();
+  const perm = usePerm();
+  // sem 'estoque.lote' (bolsista, só consulta): a seleção serve só para imprimir etiquetas
+  const podeLote = perm.pode('estoque.lote');
   const [open, setOpen] = useState<Pending>(null);
   const [local, setLocal] = useState('');
   const [categoria, setCategoria] = useState('');
@@ -54,18 +58,26 @@ export function BulkBar(p: Props) {
           </button>
         </div>
         <div className="bulk-actions">
-          <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('local')}>
-            <Icon name="pin" /> Local
-          </button>
-          <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('categoria')}>
-            <Icon name="tag" /> Categoria
-          </button>
-          <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('repor')}>
-            <Icon name="arrowUpDown" /> Reposição
-          </button>
-          <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('descarte')}>
-            <Icon name="box" /> Descarte
-          </button>
+          {podeLote ? (
+            <>
+              <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('local')}>
+                <Icon name="pin" /> Local
+              </button>
+              <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('categoria')}>
+                <Icon name="tag" /> Categoria
+              </button>
+              <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('repor')}>
+                <Icon name="arrowUpDown" /> Reposição
+              </button>
+              <button type="button" className="bulk-btn" disabled={none} onClick={() => setOpen('descarte')}>
+                <Icon name="box" /> Descarte
+              </button>
+            </>
+          ) : (
+            <span className="bulk-perm" title={perm.motivo('estoque.lote')}>
+              <Icon name="lock" size={14} /> {perm.perfil}: só etiquetas
+            </span>
+          )}
           <button type="button" className="bulk-btn" disabled={none} onClick={p.onEtiquetas}>
             <Icon name="qr" /> Etiquetas
           </button>

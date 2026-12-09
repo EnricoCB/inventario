@@ -1,6 +1,49 @@
+/** Perfis de acesso (a matriz de quem pode o quê fica no servidor: server/permissoes.js). */
+export type Perfil = 'admin' | 'tecnico' | 'bolsista' | 'consulta';
+
+/**
+ * Ações da matriz de permissões (as mesmas chaves do servidor). Ver, baixar planilhas e imprimir não
+ * estão aqui: qualquer perfil pode.
+ */
+export type Acao =
+  | 'estoque.registrar'
+  | 'estoque.ajustar'
+  | 'estoque.situacao'
+  | 'estoque.foto'
+  | 'estoque.localObs'
+  | 'estoque.cadastro'
+  | 'estoque.lote'
+  | 'desfazer'
+  | 'levantamento.gerenciar'
+  | 'emprestimo.criar'
+  | 'emprestimo.devolver'
+  | 'emprestimo.renovar'
+  | 'emprestimo.anotar'
+  | 'emprestimo.responsavel'
+  | 'emprestimo.cancelar'
+  | 'backup.ver'
+  | 'backup.fazer'
+  | 'membros.gerenciar'
+  | 'ad.configurar'
+  | 'setor.renomear';
+
 export interface User {
   id: number;
   name: string;
+  role: Perfil;
+  /** nome do perfil ("Bolsista/estagiário") */
+  perfil: string;
+  /** ações que este usuário pode fazer */
+  permissoes: Acao[];
+  /** das que não pode: o motivo pronto ("Seu perfil (Bolsista/estagiário) não pode …") */
+  bloqueios: Partial<Record<Acao, string>>;
+}
+
+/** Perfil com a explicação curta (Membros da equipe). */
+export interface PerfilInfo {
+  id: Perfil;
+  label: string;
+  descricao: string;
 }
 
 /** Senha mínima para novas senhas (a mesma regra do servidor). */
@@ -15,6 +58,11 @@ export interface Member {
   /** última redefinição de senha feita por outra pessoa */
   senhaRedefinidaPor?: string;
   senhaRedefinidaEm?: number | null;
+  role: Perfil;
+  /** false = acesso desativado (não entra; o nome continua no histórico) */
+  ativo: boolean;
+  desativadoPor?: string;
+  desativadoEm?: number | null;
 }
 
 /** "Sua senha foi redefinida por X em dd/mm" — vem no login seguinte à redefinição. */

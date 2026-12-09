@@ -71,7 +71,7 @@ interface SegProps {
 }
 
 /** Controle segmentado Novo/Bom/Regular/Ruim (opcional; tocar de novo limpa). */
-export function ConservacaoSeg({ value, onChange }: SegProps) {
+export function ConservacaoSeg({ value, onChange, disabled = false }: SegProps & { disabled?: boolean }) {
   const sel = CONSERVACAO.find((c) => c.value === value);
   return (
     <div>
@@ -84,13 +84,14 @@ export function ConservacaoSeg({ value, onChange }: SegProps) {
             aria-checked={value === c.value}
             title={c.hint}
             className={`seg-btn${value === c.value ? ' active' : ''}`}
+            disabled={disabled}
             onClick={() => onChange(value === c.value ? '' : c.value)}
           >
             {c.label}
           </button>
         ))}
       </div>
-      <div className="seg-hint">{sel ? `${sel.label}: ${sel.hint}.` : 'Opcional. Toque de novo para limpar.'}</div>
+      <div className="seg-hint">{sel ? `${sel.label}: ${sel.hint}.` : disabled ? 'Não informada.' : 'Opcional. Toque de novo para limpar.'}</div>
     </div>
   );
 }
@@ -101,10 +102,11 @@ interface LocationProps {
   options: string[];
   className?: string;
   placeholder?: string;
+  disabled?: boolean;
 }
 
 /** Input de local com datalist dos locais já usados. */
-export function LocationInput({ value, onChange, options, className = 'field-input', placeholder }: LocationProps) {
+export function LocationInput({ value, onChange, options, className = 'field-input', placeholder, disabled = false }: LocationProps) {
   const id = useId();
   return (
     <>
@@ -114,6 +116,7 @@ export function LocationInput({ value, onChange, options, className = 'field-inp
         value={value}
         maxLength={120}
         autoComplete="off"
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder ?? 'Ex.: Almoxarifado · Armário A'}
       />

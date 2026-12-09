@@ -4,6 +4,7 @@ import { fotoUrl } from '../api';
 import { compareCategory, hasDefect, isLow, needsRepor, toDiscard, total } from '../types';
 import { fmtDate } from '../format';
 import { Icon, categoryIcon } from './Icons';
+import { usePerm } from '../permissoes';
 
 export type SortKey = 'name' | 'category' | 'qty';
 export type StateFilter = 'defeito' | 'descarte' | null;
@@ -206,6 +207,11 @@ function useLongPress(cb: (it: Item) => void) {
 }
 
 export function EstoqueView(p: Props) {
+  const perm = usePerm();
+  // sem permissão (só consulta): a quantidade aparece, sem −/+ nem o ajuste
+  const podeAjustar = perm.pode('estoque.ajustar');
+  const motivoAjuste = perm.motivo('estoque.ajustar');
+  const podeRegistrar = perm.pode('estoque.registrar');
   const longPress = useLongPress(p.onLongPress);
   const arrow = (k: SortKey) => (p.sortKey === k ? (p.sortDir === 1 ? ' ↑' : ' ↓') : '');
   const groups = useMemo(() => groupRows(p.rows, p.groupBy), [p.rows, p.groupBy]);
@@ -224,9 +230,11 @@ export function EstoqueView(p: Props) {
       <div className="empty-state all">
         <div className="empty-title">Nenhum item registrado ainda</div>
         <div className="empty-text">Registre o primeiro material encontrado no levantamento.</div>
-        <div className="empty-actions">
-          <button className="empty-new-btn" onClick={p.onNewItem}>+ Registrar item</button>
-        </div>
+        {podeRegistrar && (
+          <div className="empty-actions">
+            <button className="empty-new-btn" onClick={p.onNewItem}>+ Registrar item</button>
+          </div>
+        )}
       </div>
     ) : (
       <div className="empty-state all">
@@ -234,10 +242,14 @@ export function EstoqueView(p: Props) {
         <div className="empty-text">
           Comece pelo levantamento: percorra os locais e registre cada tipo de material e quantos há de cada.
         </div>
-        <div className="empty-actions">
-          <button className="empty-new-btn" onClick={p.onStartLev}>Iniciar levantamento</button>
-          <button className="empty-clear-btn" onClick={p.onNewItem}>+ Novo item</button>
-        </div>
+        {(perm.pode('levantamento.gerenciar') || podeRegistrar) && (
+          <div className="empty-actions">
+            {perm.pode('levantamento.gerenciar') && (
+              <button className="empty-new-btn" onClick={p.onStartLev}>Iniciar levantamento</button>
+            )}
+            {podeRegistrar && <button className="empty-clear-btn" onClick={p.onNewItem}>+ Novo item</button>}
+          </div>
+        )}
       </div>
     );
   }
@@ -292,7 +304,15 @@ export function EstoqueView(p: Props) {
     );
   };
 
-  const qtyPill = (it: Item, low: boolean) => (
+  const qtyPill = (it: Item, low: boolean) =>
+    !podeAjustar ? (
+      <div className="qty-pill ro" title={motivoAjuste}>
+        <span className={`card-qty${low ? ' low' : ''}`}>
+          <span className="qty-num">{it.qty}</span>
+          <span className="qty-unit">{it.unit}</span>
+        </span>
+      </div>
+    ) : (
     <div className="qty-pill">
       <button className="card-step" aria-label={`−1 ${it.name}`} onClick={() => p.onDec(it)}>−</button>
       <button className={`card-qty${low ? ' low' : ''}`} onClick={(e) => p.onOpenPop(it, e)}>
@@ -301,7 +321,7 @@ export function EstoqueView(p: Props) {
       </button>
       <button className="card-step" aria-label={`+1 ${it.name}`} onClick={() => p.onInc(it)}>+</button>
     </div>
-  );
+    );
 
   const card = (it: Item) => {
     const low = isLow(it);
@@ -400,6 +420,14 @@ export function EstoqueView(p: Props) {
           <div className="cell-category-name">{it.category}</div>
           {it.location && <div className="cell-location" title={it.location}>{it.location}</div>}
         </div>
+        {!podeAjustar ? (
+          <div className="cell-qty ro" title={motivoAjuste}>
+            <span className={`qty-value${low ? ' low' : ''}`}>
+              <span className="qty-num">{it.qty}</span>
+              <span className="qty-unit">{it.unit}</span>
+            </span>
+          </div>
+        ) : (
         <div className="cell-qty">
           <button className="qty-step" title="−1" onClick={() => p.onDec(it)} disabled={p.selecting}>−</button>
           <button
@@ -413,6 +441,7 @@ export function EstoqueView(p: Props) {
           </button>
           <button className="qty-step" title="+1" onClick={() => p.onInc(it)} disabled={p.selecting}>+</button>
         </div>
+        )}
         <div className="cell-min">{it.min == null ? '—' : it.min}</div>
         <div className="cell-updated">{fmtDate(it.updatedAt)}</div>
       </div>

@@ -284,26 +284,21 @@ export async function pararBackups() {
 // ---------- rotas ----------
 
 /**
- * Quem pode ver e fazer backup. Hoje: qualquer membro logado. A etapa de perfis troca estas funções
- * (ex.: só administrador faz backup) sem mexer nas rotas.
+ * Quem pode ver e fazer backup: 'backup.ver' e 'backup.fazer' na matriz de permissoes.js (técnico e
+ * administrador). A recusa é o 403 'sem_permissao' padrão, com o motivo em português.
  */
-export const permissoesBackup = {
-  ver: (_req) => true,
-  fazer: (_req) => true,
-};
-
-export function registrarRotasBackup(api, { h, HttpError }) {
+export function registrarRotasBackup(api, { h, HttpError, exige }) {
   api.get(
     '/backup/status',
-    h((req, res) => {
-      if (!permissoesBackup.ver(req)) throw new HttpError(403, 'Sem permissão para ver o backup', { code: 'sem_permissao' });
+    exige('backup.ver'),
+    h((_req, res) => {
       res.json(statusBackup());
     })
   );
   api.post(
     '/backup',
+    exige('backup.fazer'),
     h(async (req, res) => {
-      if (!permissoesBackup.fazer(req)) throw new HttpError(403, 'Sem permissão para fazer backup', { code: 'sem_permissao' });
       const r = await fazerBackup(`pedido por ${req.user.name}`);
       if (!r.ok) throw new HttpError(500, `O backup falhou: ${r.erro}`, { code: 'backup_falhou', status: statusBackup() });
       res.json(statusBackup());

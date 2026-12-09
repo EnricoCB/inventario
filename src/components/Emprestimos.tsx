@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Emprestimo, EstadoEmprestimo, Pessoa, TipoPessoa } from '../types';
 import { ESTADO_EMPRESTIMO, TIPO_PESSOA, iniciais, normalizeName, prazoTexto, tipoPessoaLabel } from '../types';
 import { Icon } from './Icons';
+import { usePerm } from '../permissoes';
 
 // Referências (Mobbin): Deel/Vanta/Twingate — dono do equipamento com avatar na linha e "Send bulk
 // reminder"; Zillow — abas com contagem "All (1)"; Turo — pílula de status colorida por estado.
@@ -189,6 +190,7 @@ export function EmprestimosView({
   onDevolver: (id: number) => void;
   onCobrar: (lista: Emprestimo[]) => void;
 }) {
+  const perm = usePerm();
   const [aba, setAba] = useState<Aba>('abertos');
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState<TipoPessoa | 'todos'>('todos');
@@ -260,7 +262,7 @@ export function EmprestimosView({
               <option key={t.value} value={t.value}>{t.plural}</option>
             ))}
           </select>
-          {atrasados.length > 0 && (
+          {atrasados.length > 0 && perm.pode('emprestimo.anotar') && (
             <button type="button" className="icon-btn cobrar-btn" onClick={() => onCobrar(atrasados)} title="E-mail para todos os atrasados">
               <Icon name="mail" /> <span>Cobrar atrasados</span>
             </button>
@@ -287,9 +289,11 @@ export function EmprestimosView({
           <div className="empty-illu"><Icon name="loan" size={30} /></div>
           <div className="empty-title">Nenhum empréstimo ainda</div>
           <div className="empty-text">Registre aqui quando um notebook, projetor ou cabo sair com alguém — e quando voltar.</div>
-          <div className="empty-actions">
-            <button className="empty-new-btn" onClick={onNovo}>+ Novo empréstimo</button>
-          </div>
+          {perm.pode('emprestimo.criar') && (
+            <div className="empty-actions">
+              <button className="empty-new-btn" onClick={onNovo}>+ Novo empréstimo</button>
+            </div>
+          )}
         </div>
       ) : lista.length === 0 ? (
         <div className="empty-state">
@@ -339,7 +343,7 @@ export function EmprestimosView({
                 <span className="emp-prazo">{prazoTexto(e)}</span>
               </div>
               <div className="emp-acao">
-                {e.ativo && (
+                {e.ativo && perm.pode('emprestimo.devolver') && (
                   <button
                     type="button"
                     className="btn-secondary emp-devolver"

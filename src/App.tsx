@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, cursorDe, downloads } from './api';
 import type { EstadoPayload, ItemPatch, LoteAcao, NovoEmprestimo } from './api';
-import type { BackupStatus, Emprestimo, Item, Lev, LevAtual, Movement, Pessoa, User } from './types';
+import type { Acao, BackupStatus, Emprestimo, Item, Lev, LevAtual, Movement, PerfilInfo, Pessoa, User } from './types';
 import {
   categoryOptions,
   hasDefect,
@@ -46,6 +46,7 @@ import { PrintDoc, type PrintMode } from './components/PrintDoc';
 import { AndamentoModal, EncerrarLevantamento, ResumoModal, type EncerrarResult } from './components/LevModals';
 import { MembrosModal, NomeSetorModal, TrocarSenhaModal } from './components/TeamModals';
 import { BackupSheet } from './components/BackupSheet';
+import { PermContext, usePermDe } from './permissoes';
 
 const POLL_MS = 20_000;
 /** movimentações do histórico do drawer por página */
@@ -127,6 +128,14 @@ function registroToast(item: Item, d: { uso: number; defeito: number; descarte: 
 export default function App() {
   const [boot, setBoot] = useState(true);
   const [user, setUser] = useState<User | null>(null);
+  /** perfis com a explicação curta (vêm do servidor com o usuário) */
+  const [perfis, setPerfis] = useState<PerfilInfo[]>([]);
+  /** o que o perfil pode (o servidor decide; aqui só esconde/desabilita e explica) */
+  const perm = usePermDe(user, perfis);
+  const permRef = useRef(perm);
+  permRef.current = perm;
+  /** os efeitos de carga dependem de quem está logado, não do objeto (que muda se o perfil mudar) */
+  const userId = user?.id ?? null;
   const [hasUsers, setHasUsers] = useState(false);
   const [precisaCodigo, setPrecisaCodigo] = useState(false);
 
@@ -261,6 +270,27 @@ export default function App() {
     });
   }, []);
 
+  /**
+   * Relê o usuário (perfil e permissões): o administrador pode ter mudado o perfil desta pessoa.
+   * Só troca o objeto se algo mudou (evita recarregar a tela à toa).
+   */
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  const refreshMe = useCallback(async () => {
+    const r = await api.me();
+    if (r.perfis) setPerfis((prev) => (JSON.stringify(prev) === JSON.stringify(r.perfis) ? prev : r.perfis));
+    if (!r.user) {
+      // sessão encerrada por fora (acesso desativado, senha redefinida, expirou)
+      if (userIdRef.current != null) {
+        setUser(null);
+        toast('Sua sessão foi encerrada — entre novamente', 4000);
+      }
+      return;
+    }
+    const u = r.user;
+    setUser((prev) => (prev && JSON.stringify(prev) === JSON.stringify(u) ? prev : u));
+  }, [toast]);
+
   const handleApiError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) {
@@ -268,7 +298,19 @@ export default function App() {
         toast('Sessão expirada — entre novamente');
         return;
       }
-      toast(err instanceof Error ? err.message : 'Erro inesperado');
+      // perfil mudou enquanto a tela estava aberta: atualiza o que aparece
+      if (err instanceof ApiError && err.status === 403 && err.code === 'sem_permissao') refreshMe().catch(() => {});
+      toast(err instanceof Error ? err.message : 'Erro inesperado', 4000);
+    },
+    [toast, refreshMe]
+  );
+
+  /** Guarda de botão: sem permissão, explica em vez de agir (o servidor recusaria do mesmo jeito). */
+  const permite = useCallback(
+    (acao: Acao) => {
+      if (permRef.current.pode(acao)) return true;
+      toast(permRef.current.motivo(acao), 4000);
+      return false;
     },
     [toast]
   );
@@ -356,7 +398,11 @@ export default function App() {
   }, [carregarHistorico, quietError]);
 
   const reloadLocais = useCallback(() => api.locais().then(setLocaisExtra), []);
-  const reloadBackup = useCallback(() => api.backupStatus().then(setBackup), []);
+  // a situação do backup só interessa (e só é liberada) a quem pode fazer backup
+  const reloadBackup = useCallback(
+    () => (permRef.current.pode('backup.ver') ? api.backupStatus().then(setBackup) : Promise.resolve(setBackup(null))),
+    []
+  );
 
   /** Recarga completa (ao entrar e ao focar a janela). */
   const reload = useCallback(() => {
@@ -450,8 +496,9 @@ export default function App() {
   useEffect(() => {
     api
       .me()
-      .then(({ user, hasUsers, precisaCodigo }) => {
+      .then(({ user, hasUsers, precisaCodigo, perfis }) => {
         setUser(user);
+        setPerfis(perfis ?? []);
         setHasUsers(hasUsers);
         setPrecisaCodigo(!!precisaCodigo);
       })
@@ -460,25 +507,32 @@ export default function App() {
 
   // Dados quando logado + recarga completa ao focar a janela (uso compartilhado)
   useEffect(() => {
-    if (!user) return;
+    if (userId == null) return;
     reload().catch(handleApiError);
     reloadSettings().catch(quietError);
     const onFocus = () => {
+      refreshMe().catch(quietError);
       reload().catch(quietError);
       reloadLevs().catch(quietError);
       reloadSettings().catch(quietError);
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [user, reload, reloadLevs, reloadSettings, handleApiError, quietError]);
+  }, [userId, reload, reloadLevs, reloadSettings, refreshMe, handleApiError, quietError]);
+
+  // perfil mudou (ex.: virou técnico): a situação do backup aparece ou some
+  const podeVerBackup = perm.pode('backup.ver');
+  useEffect(() => {
+    if (userId != null) reloadBackup().catch(quietError);
+  }, [userId, podeVerBackup, reloadBackup, quietError]);
 
   // Lista de levantamentos (Relatórios): ao entrar e sempre que o levantamento aberto muda — também
   // quando outro aparelho inicia ou encerra (a recarga de 20 s traz /levantamentos/atual)
   const openLevId = lev?.id ?? null;
   useEffect(() => {
-    if (!user) return;
+    if (userId == null) return;
     reloadLevs().catch(quietError);
-  }, [user, openLevId, reloadLevs, quietError]);
+  }, [userId, openLevId, reloadLevs, quietError]);
 
   // o Andamento é do levantamento em que foi aberto: se ele foi encerrado (aqui ou em outro aparelho),
   // o modal fecha de vez — não fica guardado para reaparecer sozinho no próximo levantamento
@@ -495,7 +549,7 @@ export default function App() {
 
   // Atualização entre aparelhos: a cada 20 s com a aba visível, e ao voltar para a aba
   useEffect(() => {
-    if (!user) return;
+    if (userId == null) return;
     const tick = () => {
       if (document.visibilityState === 'visible') reloadLight().catch(quietError);
     };
@@ -505,7 +559,7 @@ export default function App() {
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [user, reloadLight, quietError]);
+  }, [userId, reloadLight, quietError]);
 
   // Atalhos: "/" foca a busca, Esc fecha o overlay de cima
   const closeTop = useRef<() => void>(() => {});
@@ -539,6 +593,7 @@ export default function App() {
 
   const adjust = useCallback(
     (item: Item, delta: number, note = '') => {
+      if (!permite('estoque.ajustar')) return;
       const next = Math.max(0, item.qty + delta);
       const real = next - item.qty;
       if (real === 0) {
@@ -579,7 +634,7 @@ export default function App() {
           reload().catch(() => {});
         });
     },
-    [toast, handleApiError, reload, undoAction, flashItem, addMove]
+    [toast, handleApiError, reload, undoAction, flashItem, addMove, permite]
   );
 
   const rememberLocation = useCallback((loc: string) => {
@@ -798,6 +853,7 @@ export default function App() {
   /** E-mail de cobrança (abre o programa de e-mail) e registra a cobrança no histórico. */
   const cobrar = useCallback(
     (lista: Emprestimo[]) => {
+      if (!permite('emprestimo.anotar')) return;
       // estudante sem e-mail mas com professor(a) responsável: a cobrança vai para o(a) professor(a)
       const comEmail = lista.filter((e) => e.pessoa.email || e.responsavel?.email);
       const cc = (e: Emprestimo) => (e.responsavel?.email && e.pessoa.email ? e.responsavel.email : '');
@@ -843,7 +899,7 @@ export default function App() {
         .catch(quietError);
       toast(comEmail.length === 1 ? `E-mail para ${para(comEmail[0])}${cc(comEmail[0]) ? ' (cópia ao professor)' : ''}` : `E-mail para ${comEmail.length} pessoas (em cópia oculta)`, 3600);
     },
-    [orgName, toast, aposEmprestimo, quietError]
+    [orgName, toast, aposEmprestimo, quietError, permite]
   );
 
   const imprimirTermo = useCallback((emp: Emprestimo) => {
@@ -947,10 +1003,10 @@ export default function App() {
   }, [lev, reloadLight, quietError]);
 
   const openEncerrar = useCallback(() => {
-    if (!lev) return;
+    if (!lev || !permite('levantamento.gerenciar')) return;
     setLevModal({ kind: 'encerrar', lev });
     reloadLight().catch(quietError);
-  }, [lev, reloadLight, quietError]);
+  }, [lev, reloadLight, quietError, permite]);
 
   /** Encerra (POST /levantamentos/:id/encerrar) e baixa a planilha congelada. */
   const encerrarLev = useCallback(
@@ -984,10 +1040,23 @@ export default function App() {
   );
 
   /** initialItemId: "+ Registrar mais" do drawer soma neste item (não no primeiro com o mesmo nome). */
-  const openRegistrar = useCallback((initialName?: string, initialItemId?: number) => {
-    setPop(null);
-    setRegistrar({ initialName, initialItemId });
-  }, []);
+  const openRegistrar = useCallback(
+    (initialName?: string, initialItemId?: number) => {
+      if (!permite('estoque.registrar')) return;
+      setPop(null);
+      setRegistrar({ initialName, initialItemId });
+    },
+    [permite]
+  );
+  const openNovoEmp = useCallback(
+    (itemId?: number) => {
+      if (permite('emprestimo.criar')) setNovoEmp(itemId != null ? { itemId } : {});
+    },
+    [permite]
+  );
+  const openIniciarLev = useCallback(() => {
+    if (permite('levantamento.gerenciar')) setIniciarOpen(true);
+  }, [permite]);
 
   /** Abre o drawer do item (outro item com alteração não salva no drawer: confirma antes). */
   const openDrawer = useCallback(
@@ -1055,13 +1124,13 @@ export default function App() {
   // Link do QR (?item= / ?local=): abre assim que os itens carregam (também depois do login)
   const deepLinkDone = useRef(false);
   useEffect(() => {
-    if (deepLinkDone.current || !user || items.length === 0) return;
+    if (deepLinkDone.current || userId == null || items.length === 0) return;
     deepLinkDone.current = true;
     const q = new URLSearchParams(window.location.search);
     if (!q.has('item') && !q.has('local')) return;
     handleCode(window.location.href);
     window.history.replaceState(null, '', window.location.pathname);
-  }, [user, items, handleCode]);
+  }, [userId, items, handleCode]);
 
   const printEtiquetas = useCallback((job: EtiquetasJob) => {
     if (!podeFecharDrawer()) return;
@@ -1220,8 +1289,9 @@ export default function App() {
         <Login
           hasUsers={hasUsers}
           precisaCodigo={precisaCodigo}
-          onLogin={(u, aviso) => {
+          onLogin={(u, aviso, pf) => {
             setUser(u);
+            setPerfis(pf);
             if (aviso) {
               const quando = new Date(aviso.em).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
               toast(`Sua senha foi redefinida por ${aviso.por || 'outra pessoa'} em ${quando}. Se não foi combinado, avise a equipe.`, 12000);
@@ -1248,7 +1318,7 @@ export default function App() {
   const encerrarAndamento = encerrarTarget && lev?.id === encerrarTarget.id ? levAtual.andamento : null;
 
   return (
-    <>
+    <PermContext.Provider value={perm}>
       <div className={`app screen-only${sheetOpen ? ' sheet-open' : ''}${selecting && view === 'estoque' ? ' selecting' : ''}`}>
         <Header
           view={view}
@@ -1257,7 +1327,7 @@ export default function App() {
           levOpen={!!lev}
           lowCount={lowCount}
           atrasados={emprestimos.filter((e) => e.estado === 'atrasado').length}
-          onNovoEmprestimo={() => setNovoEmp({})}
+          onNovoEmprestimo={() => openNovoEmp()}
           onAd={() => setAdOpen(true)}
           user={user}
           orgName={orgName}
@@ -1279,9 +1349,11 @@ export default function App() {
                 <button className="btn-secondary page-btn only-desktop-flex" onClick={() => doPrint('faltas')}>
                   <Icon name="printer" /> Imprimir faltas
                 </button>
-                <button className="btn-primary page-btn" onClick={() => openRegistrar()}>
-                  <Icon name="plus" /> Registrar item
-                </button>
+                {perm.pode('estoque.registrar') && (
+                  <button className="btn-primary page-btn" onClick={() => openRegistrar()}>
+                    <Icon name="plus" /> Registrar item
+                  </button>
+                )}
               </PageHeader>
               {lev && (
                 <LevantamentoBar
@@ -1290,7 +1362,7 @@ export default function App() {
                   unidades={levStats.unidades}
                   onRegistrar={() => openRegistrar()}
                   onAndamento={openAndamento}
-                  onEncerrar={openEncerrar}
+                  onEncerrar={perm.pode('levantamento.gerenciar') ? openEncerrar : undefined}
                   onFolha={() => doPrint('folha')}
                 />
               )}
@@ -1370,7 +1442,7 @@ export default function App() {
                 }}
                 levOpen={!!lev}
                 onNewItem={() => openRegistrar()}
-                onStartLev={() => setIniciarOpen(true)}
+                onStartLev={openIniciarLev}
                 showLowBar={lowOnly && lowCount > 0}
                 lowCount={lowCount}
                 onPrint={() => doPrint('faltas')}
@@ -1419,18 +1491,22 @@ export default function App() {
                 sub="Equipamentos com estudantes, professores e funcionários"
                 className="ph-estoque"
               >
-                <button className="btn-secondary page-btn" onClick={() => setAdOpen(true)}>
-                  <Icon name="settings" /> <span>Active Directory</span>
-                </button>
-                <button className="btn-primary page-btn" onClick={() => setNovoEmp({})}>
-                  <Icon name="plus" /> Novo empréstimo
-                </button>
+                {perm.pode('ad.configurar') && (
+                  <button className="btn-secondary page-btn" onClick={() => setAdOpen(true)}>
+                    <Icon name="settings" /> <span>Active Directory</span>
+                  </button>
+                )}
+                {perm.pode('emprestimo.criar') && (
+                  <button className="btn-primary page-btn" onClick={() => openNovoEmp()}>
+                    <Icon name="plus" /> Novo empréstimo
+                  </button>
+                )}
               </PageHeader>
               <EmprestimosView
                 emprestimos={emprestimos}
                 loaded={empLoaded}
                 isMobile={isMobile}
-                onNovo={() => setNovoEmp({})}
+                onNovo={() => openNovoEmp()}
                 onOpen={(id) => {
                   const e = emprestimos.find((x) => x.id === id);
                   if (e) setEmpOpen(e);
@@ -1438,7 +1514,7 @@ export default function App() {
                 }}
                 onDevolver={(id) => {
                   const e = emprestimos.find((x) => x.id === id);
-                  if (e) setDevolverEmp(e);
+                  if (e && permite('emprestimo.devolver')) setDevolverEmp(e);
                 }}
                 onCobrar={cobrar}
               />
@@ -1475,7 +1551,7 @@ export default function App() {
                 lev={lev}
                 andamento={levAtual.andamento}
                 levs={levs}
-                onStartLev={() => setIniciarOpen(true)}
+                onStartLev={openIniciarLev}
                 onAndamento={openAndamento}
                 onEncerrar={openEncerrar}
                 onPrintFolha={() => doPrint('folha')}
@@ -1514,11 +1590,11 @@ export default function App() {
             locations={locations}
             warnings={warnings.get(drawerItem.id) ?? []}
             onSave={saveDrawer}
-            onAlterarSituacao={() => setEstadoId(drawerItem.id)}
+            onAlterarSituacao={() => permite('estoque.situacao') && setEstadoId(drawerItem.id)}
             onRegistrar={() => openRegistrar(drawerItem.name, drawerItem.id)}
             onFoto={(file) => saveFoto(drawerItem.id, file)}
             onEtiqueta={() => setEtqOpen([drawerItem])}
-            onEmprestar={() => setNovoEmp({ itemId: drawerItem.id })}
+            onEmprestar={() => openNovoEmp(drawerItem.id)}
             onAbrirEmprestimo={(id) => {
               api.emprestimo(id).then(setEmpOpen).catch(handleApiError);
             }}
@@ -1546,11 +1622,11 @@ export default function App() {
           {empOpen && (
             <EmprestimoDetalhe
               emp={empOpen}
-              onDevolver={() => setDevolverEmp(empOpen)}
-              onRenovar={() => setRenovarEmp(empOpen)}
-              onCancelar={() => setTextoEmp({ kind: 'cancelar', emp: empOpen })}
-              onNota={() => setTextoEmp({ kind: 'nota', emp: empOpen })}
-              onResponsavel={() => setRespEmp(empOpen)}
+              onDevolver={() => permite('emprestimo.devolver') && setDevolverEmp(empOpen)}
+              onRenovar={() => permite('emprestimo.renovar') && setRenovarEmp(empOpen)}
+              onCancelar={() => permite('emprestimo.cancelar') && setTextoEmp({ kind: 'cancelar', emp: empOpen })}
+              onNota={() => permite('emprestimo.anotar') && setTextoEmp({ kind: 'nota', emp: empOpen })}
+              onResponsavel={() => permite('emprestimo.responsavel') && setRespEmp(empOpen)}
               onTermo={() => imprimirTermo(empOpen)}
               onCobrar={() => cobrar([empOpen])}
               onAbrirItem={(itemId) => {
@@ -1648,7 +1724,7 @@ export default function App() {
             lev={lev}
             andamento={levAtual.andamento}
             items={items}
-            onEncerrar={openEncerrar}
+            onEncerrar={perm.pode('levantamento.gerenciar') ? openEncerrar : undefined}
             onClose={() => setLevModal(null)}
             onAuthError={handleApiError}
           />
@@ -1729,6 +1805,6 @@ export default function App() {
       ) : (
         <PrintDoc mode={printMode} items={items} orgName={orgName} lev={lev} date={printDate} />
       )}
-    </>
+    </PermContext.Provider>
   );
 }
