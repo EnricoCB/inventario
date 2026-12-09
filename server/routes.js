@@ -26,6 +26,7 @@ import {
   LevError,
 } from './levantamento.js';
 import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
+import { registrarRotasEmprestimos } from './emprestimos.js';
 
 export const api = Router();
 
@@ -846,6 +847,10 @@ api.get(
     sendXlsx(res, buf, downloadName('estoque'));
   })
 );
+
+// ---------- empréstimos e Active Directory ----------
+
+registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote });
 
 // ---------- erros ----------
 

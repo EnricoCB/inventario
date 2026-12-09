@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Conservacao, Item, Movement } from '../types';
 import { CONSERVACAO, UNITS, isLow, kindLabel, mergePatrimonios3, parsePatrimonios, total } from '../types';
 import type { ItemFields, ItemPatch } from '../api';
-import { fotoUrl } from '../api';
+import { api, fotoUrl } from '../api';
 import { REDUNDANT_NOTES, fmtDate, moveDelta, moveDetail } from '../format';
 import { ConservacaoSeg, LocationInput } from './fields';
 import { ItemBadges } from './EstoqueView';
@@ -28,6 +28,8 @@ interface Props {
   onFoto: (file: File | null) => Promise<boolean>;
   /** imprimir a etiqueta QR deste item */
   onEtiqueta: () => void;
+  onEmprestar: () => void;
+  onAbrirEmprestimo: (id: number) => void;
   onClose: () => void;
 }
 
@@ -94,10 +96,25 @@ export function ItemDrawer({
   onRegistrar,
   onFoto,
   onEtiqueta,
+  onEmprestar,
+  onAbrirEmprestimo,
   onClose,
 }: Props) {
   const closing = useClosing();
   const [fotoBusy, setFotoBusy] = useState(false);
+  // com quem estão as unidades emprestadas (busca quando há algo fora)
+  const [comQuem, setComQuem] = useState<Awaited<ReturnType<typeof api.comQuemEsta>>>([]);
+  useEffect(() => {
+    if (!item.qtyEmprestado) {
+      setComQuem([]);
+      return;
+    }
+    let vivo = true;
+    api.comQuemEsta(item.id).then((r) => vivo && setComQuem(r)).catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [item.id, item.qtyEmprestado]);
   const [fotoOpen, setFotoOpen] = useState(false);
   const foto = async (file: File | null) => {
     if (fotoBusy) return;
@@ -239,6 +256,12 @@ export function ItemDrawer({
               <div className="sit-label">Descarte</div>
               <div className="sit-value">{item.qtyDescarte}</div>
             </div>
+            {item.qtyEmprestado > 0 && (
+              <div className="sit-cell emp on">
+                <div className="sit-label">Emprestado</div>
+                <div className="sit-value">{item.qtyEmprestado}</div>
+              </div>
+            )}
             <div className="sit-cell total">
               <div className="sit-label">Total</div>
               <div className="sit-value">
@@ -289,8 +312,27 @@ export function ItemDrawer({
             </div>
           )}
 
+          {comQuem.length > 0 && (
+            <div className="comquem">
+              <div className="pat-title">Com quem está</div>
+              {comQuem.map((c) => (
+                <button key={`${c.emprestimoId}`} type="button" className={`comquem-row est-${c.estado}`} onClick={() => onAbrirEmprestimo(c.emprestimoId)}>
+                  <span className="comquem-nome">{c.pessoa}</span>
+                  <span className="comquem-sub">
+                    {c.qtd} {item.unit}
+                    {c.tombos ? ` · ${c.tombos}` : ''} · até {new Date(c.prazo).toLocaleDateString('pt-BR')}
+                  </span>
+                  {c.estado === 'atrasado' && <span className="estado-pill late">Atrasado</span>}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="sit-actions">
             <button className="btn-secondary" onClick={onAlterarSituacao}>Alterar situação</button>
+            <button className="btn-ghost-lg" onClick={onEmprestar} disabled={item.qty < 1} title={item.qty < 1 ? 'Nenhuma unidade em uso para emprestar' : 'Emprestar este item'}>
+              <Icon name="loan" size={16} /> Emprestar
+            </button>
             <button className="btn-ghost-lg" onClick={onRegistrar}>+ Registrar mais</button>
             <button className="btn-ghost-lg etq-btn" onClick={onEtiqueta} title="Imprimir etiqueta com QR">
               <Icon name="qr" size={16} /> Etiqueta

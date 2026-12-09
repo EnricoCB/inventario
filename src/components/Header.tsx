@@ -4,7 +4,7 @@ import { Icon } from './Icons';
 import { Sheet } from './Sheet';
 import { ClosingDiv, Exit } from './Motion';
 
-export type View = 'estoque' | 'relatorios';
+export type View = 'estoque' | 'emprestimos' | 'relatorios';
 export type Theme = 'auto' | 'light' | 'dark';
 
 const THEME_LABEL: Record<Theme, string> = { auto: 'Automático', light: 'Claro', dark: 'Escuro' };
@@ -34,6 +34,10 @@ interface Props {
   /** há levantamento aberto: mostra o selo no menu lateral */
   levOpen: boolean;
   lowCount: number;
+  /** empréstimos atrasados (selo vermelho na aba) */
+  atrasados: number;
+  onNovoEmprestimo: () => void;
+  onAd: () => void;
   user: User;
   /** nome do setor (settings.orgName) */
   orgName: string;
@@ -116,11 +120,18 @@ export function Header(p: Props) {
             <div className="brand-org">{p.orgName || 'Setor de TI'}</div>
           </div>
         </div>
-        <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
-          <Icon name="plus" /> Registrar item
-        </button>
+        {p.view === 'emprestimos' ? (
+          <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo}>
+            <Icon name="plus" /> Novo empréstimo
+          </button>
+        ) : (
+          <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
+            <Icon name="plus" /> Registrar item
+          </button>
+        )}
         <nav className="side-nav" aria-label="Seções">
           {nav('estoque', 'Estoque', 'box', p.lowCount > 0 && <span className="tab-count red">{p.lowCount}</span>)}
+          {nav('emprestimos', 'Empréstimos', 'loan', p.atrasados > 0 && <span className="tab-count red" title="Atrasados">{p.atrasados}</span>)}
           {nav('relatorios', 'Relatórios', 'chart', p.levOpen && <span className="tab-dot" title="Levantamento em andamento" />)}
         </nav>
         <div className="sidebar-spacer" />
@@ -134,18 +145,30 @@ export function Header(p: Props) {
       {/* celular e tablet */}
       <header className="topbar">
         <div className="brand-logo">TI</div>
-        <div className="topbar-title">{p.view === 'estoque' ? 'Estoque' : 'Relatórios'}</div>
+        <div className="topbar-title">{{ estoque: 'Estoque', emprestimos: 'Empréstimos', relatorios: 'Relatórios' }[p.view]}</div>
         <button type="button" className="user-chip" title={p.user.name} onClick={openMenu}>
           <span className="avatar">{initials}</span>
         </button>
       </header>
       <nav className="tabbar" aria-label="Seções">
         {nav('estoque', 'Estoque', 'box')}
-        <button type="button" className="fab" onClick={p.onRegistrar} aria-label="Registrar item">
-          <Icon name="plus" />
-          <span>Registrar</span>
-        </button>
+        {nav('emprestimos', 'Empréstimos', 'loan', p.atrasados > 0 && <span className="tab-badge">{p.atrasados}</span>)}
+        {p.view === 'emprestimos' ? (
+          <button type="button" className="fab" onClick={p.onNovoEmprestimo} aria-label="Novo empréstimo">
+            <Icon name="plus" />
+            <span>Emprestar</span>
+          </button>
+        ) : (
+          <button type="button" className="fab" onClick={p.onRegistrar} aria-label="Registrar item">
+            <Icon name="plus" />
+            <span>Registrar</span>
+          </button>
+        )}
         {nav('relatorios', 'Relatórios', 'chart')}
+        <button type="button" className="tab" onClick={openMenu} aria-label="Mais opções">
+          <Icon name="more" />
+          <span className="tab-label">Mais</span>
+        </button>
       </nav>
 
       <Exit show={!!menuPos} ms={140}>
@@ -169,6 +192,7 @@ export function Header(p: Props) {
                 ['Membros da equipe', p.onMembros, 'users'],
                 ['Trocar minha senha', p.onTrocarSenha, 'key'],
                 ['Nome do setor', p.onNomeSetor, 'tag'],
+                ['Active Directory', p.onAd, 'settings'],
               ] as const
             ).map(([label, fn, icon]) => (
               <button

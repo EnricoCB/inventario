@@ -38,9 +38,13 @@ export interface Item {
   updatedAt: number;
   /** carimbo da foto atual (null = sem foto) */
   fotoTs: number | null;
+  /** unidades fora, com alguém (empréstimos em aberto); já saíram de "em uso" */
+  qtyEmprestado: number;
 }
 
-export type MovementKind = 'cadastro' | 'mov' | 'levantamento' | 'zerar' | 'estado' | 'edicao';
+export type MovementKind =
+  | 'cadastro' | 'mov' | 'levantamento' | 'zerar' | 'estado' | 'edicao'
+  | 'emprestimo' | 'devolucao' | 'perda';
 
 export interface Movement {
   id: number;
@@ -245,6 +249,9 @@ export const KIND_LABEL: Record<MovementKind, string> = {
   zerar: 'Zerado p/ levantamento',
   estado: 'Mudança de situação',
   edicao: 'Edição',
+  emprestimo: 'Empréstimo',
+  devolucao: 'Devolução',
+  perda: 'Perda',
 };
 
 /** Soma dos três baldes de um movimento (um registro fora do levantamento pode ter só defeito). */
@@ -261,8 +268,9 @@ export function kindLabel(m: Pick<Movement, 'kind' | 'delta'> & Partial<Pick<Mov
 
 // ---------- helpers ----------
 
-export const total = (it: Pick<Item, 'qty' | 'qtyDefeito' | 'qtyDescarte'>): number =>
-  (it.qty ?? 0) + (it.qtyDefeito ?? 0) + (it.qtyDescarte ?? 0);
+/** Tudo que a SERTI tem do item: em uso + defeito + descarte + emprestado (fora, mas é nosso). */
+export const total = (it: Pick<Item, 'qty' | 'qtyDefeito' | 'qtyDescarte'> & Partial<Pick<Item, 'qtyEmprestado'>>): number =>
+  (it.qty ?? 0) + (it.qtyDefeito ?? 0) + (it.qtyDescarte ?? 0) + (it.qtyEmprestado ?? 0);
 
 /** Abaixo do estoque mínimo (só "em condições de uso" conta). */
 export const isLow = (it: Item): boolean => it.min != null && it.qty < it.min;
@@ -433,3 +441,120 @@ export function compareCategory(a: string, b: string): number {
   }
   return a.localeCompare(b, 'pt-BR');
 }
+
+// ---------- empréstimos ----------
+
+export type TipoPessoa = 'estudante' | 'professor' | 'funcionario' | 'outro';
+export const TIPO_PESSOA: { value: TipoPessoa; label: string; plural: string }[] = [
+  { value: 'estudante', label: 'Estudante', plural: 'Estudantes' },
+  { value: 'professor', label: 'Professor(a)', plural: 'Professores' },
+  { value: 'funcionario', label: 'Funcionário(a)', plural: 'Funcionários' },
+  { value: 'outro', label: 'Outro', plural: 'Outros' },
+];
+export const tipoPessoaLabel = (t: string) => TIPO_PESSOA.find((x) => x.value === t)?.label ?? 'Outro';
+
+export interface Pessoa {
+  /** id local (null = veio do AD e ainda não foi usada aqui) */
+  id: number | null;
+  login: string;
+  nome: string;
+  email: string;
+  tipo: TipoPessoa;
+  setor: string;
+  matricula: string;
+  telefone: string;
+  cargo?: string;
+  fonte: 'ad' | 'manual';
+}
+
+export type EstadoEmprestimo = 'em_dia' | 'vence_hoje' | 'atrasado' | 'devolvido' | 'devolvido_ocorrencia' | 'cancelado';
+export const ESTADO_EMPRESTIMO: Record<EstadoEmprestimo, { label: string; tone: string }> = {
+  em_dia: { label: 'Em dia', tone: 'ok' },
+  vence_hoje: { label: 'Vence hoje', tone: 'warn' },
+  atrasado: { label: 'Atrasado', tone: 'late' },
+  devolvido: { label: 'Devolvido', tone: 'done' },
+  devolvido_ocorrencia: { label: 'Devolvido c/ ocorrência', tone: 'issue' },
+  cancelado: { label: 'Cancelado', tone: 'muted' },
+};
+
+export interface EmprestimoLinha {
+  id: number;
+  itemId: number;
+  item: string;
+  categoria: string;
+  unidade: string;
+  fotoTs: number | null;
+  qtd: number;
+  tombos: string;
+  ok: number;
+  defeito: number;
+  perdido: number;
+  pendente: number;
+}
+
+export interface EmprestimoEvento {
+  id: number;
+  tipo: 'saida' | 'devolucao' | 'renovacao' | 'cancelamento' | 'nota' | 'cobranca';
+  detalhe: string;
+  who: string;
+  ts: number;
+}
+
+export interface Emprestimo {
+  id: number;
+  pessoa: Omit<Pessoa, 'fonte' | 'cargo'> & { id: number };
+  finalidade: string;
+  saiuEm: number;
+  prazo: number;
+  criadoPor: string;
+  fechadoEm: number | null;
+  cancelado: boolean;
+  renovacoes: number;
+  estado: EstadoEmprestimo;
+  ativo: boolean;
+  parcial: boolean;
+  diasAtraso: number;
+  diasRestantes: number;
+  pendente: number;
+  itens: EmprestimoLinha[];
+  eventos?: EmprestimoEvento[];
+}
+
+export interface AdConfig {
+  url: string;
+  baseDn: string;
+  bindDn: string;
+  temSenha: boolean;
+  estudantes: string;
+  professores: string;
+  attrMatricula: string;
+  attrSetor: string;
+  ignorarCertificado: boolean;
+  doAmbiente: string[];
+}
+
+/** "Atrasado há 3 dias" · "Vence hoje" · "Vence amanhã" · "Vence em 5 dias" · "Devolvido em 12/12" */
+export function prazoTexto(e: Pick<Emprestimo, 'estado' | 'diasAtraso' | 'diasRestantes' | 'fechadoEm' | 'prazo'>): string {
+  switch (e.estado) {
+    case 'atrasado':
+      return `Atrasado há ${e.diasAtraso} ${e.diasAtraso === 1 ? 'dia' : 'dias'}`;
+    case 'vence_hoje':
+      return 'Vence hoje';
+    case 'em_dia':
+      return e.diasRestantes === 1 ? 'Vence amanhã' : `Vence em ${e.diasRestantes} dias`;
+    case 'cancelado':
+      return 'Cancelado';
+    default:
+      return e.fechadoEm ? `Devolvido em ${new Date(e.fechadoEm).toLocaleDateString('pt-BR')}` : 'Devolvido';
+  }
+}
+
+export const iniciais = (nome: string) =>
+  nome
+    .split(/\s+/)
+    .filter((w) => w.length > 2 || /^[A-ZÁÉÍÓÚ]/.test(w))
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase() || '?';

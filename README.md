@@ -2,7 +2,8 @@
 
 Aplicação web interna para a equipe da SERTI fazer o **levantamento de materiais** (o que existe,
 quantos de cada, em que estado e onde) e, depois, controlar o estoque no dia a dia: entradas e
-saídas, estoque mínimo, reposição, relatórios, impressão da lista de faltas e planilha `.xlsx`.
+saídas, estoque mínimo, reposição, **empréstimos** (com busca de estudantes e professores no Active
+Directory), relatórios, impressão da lista de faltas e planilha `.xlsx`.
 
 Implementação do design criado no Claude Design (bundle original em `project/` e transcrito
 em `chats/`).
@@ -12,6 +13,7 @@ em `chats/`).
 - **Front-end:** React 18 + TypeScript + Vite (fontes Inter e JetBrains Mono empacotadas — funciona sem internet)
 - **Back-end:** Node.js + Express + SQLite (`better-sqlite3`), sessões por cookie
 - **Planilha:** `exceljs` (JavaScript puro, não compila nada)
+- **Active Directory:** `ldapts` (JavaScript puro; exige **Node 22 ou mais novo**)
 - **Dados compartilhados:** todos os usuários veem o mesmo estoque (banco em `data/estoque.db`)
 
 ## Como rodar
@@ -35,8 +37,8 @@ histórico com o nome de quem fez.
 ### Dados de demonstração
 
 ```bash
-npm run seed             # carrega 25 itens de exemplo (só se o banco estiver vazio)
-npm run seed -- --force  # apaga movimentações, levantamentos e itens e recarrega os exemplos
+npm run seed             # carrega 25 itens e 4 empréstimos de exemplo (só se o banco estiver vazio)
+npm run seed -- --force  # apaga movimentações, levantamentos, empréstimos e itens e recarrega os exemplos
 ```
 
 ## Atualizar com segurança
@@ -137,6 +139,46 @@ Antes × contado (as duas últimas só na planilha do levantamento). As listas s
 *Defeito e descarte* vêm de `server/vocab.js`: para ajustá-las à norma do órgão, edite o arquivo e
 reinicie o servidor (não precisa de build).
 
+## Empréstimos
+
+Menu **Empréstimos** (no celular, a segunda aba; o botão do meio vira **Emprestar**).
+
+1. **Novo empréstimo** → digite o nome, login ou matrícula: o app procura no **Active Directory**
+   (e nas pessoas que já pegaram algo). Sem AD, dá para cadastrar a pessoa à mão.
+2. Escolha os itens (quantidade e, se quiser, os tombos que saíram), o **prazo** (Hoje, Amanhã,
+   3 dias, 1 semana, 15 dias, 30 dias ou uma data) e a finalidade.
+3. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
+
+O que sai fica na coluna **Emprestado** do item (não some do estoque: o total continua contando) e
+o detalhe do item mostra **com quem está**. Estados: **Em dia**, **Vence hoje**, **Atrasado**
+(com quantos dias), **Devolvido**, **Devolvido com ocorrência** e **Cancelado**.
+
+- **Registrar devolução:** por item, quanto voltou **bom**, **com defeito** (vai para *com defeito*)
+  ou **não voltou / perdido** (sai do estoque). Aceita devolução parcial; com defeito, pede a
+  observação. Atalho **Tudo voltou em ordem**.
+- **Renovar** muda o prazo; **Cancelar** (registrado por engano) devolve tudo ao estoque.
+- **Cobrar:** e-mail para a pessoa, ou **Cobrar atrasados** (um e-mail com todos em cópia oculta).
+  A cobrança e as anotações ficam no histórico do empréstimo.
+- A planilha ganha a aba **Empréstimos** e a coluna **Emprestado** no Resumo e no Inventário.
+
+### Configurar o Active Directory
+
+Menu do usuário → **Active Directory**:
+
+| Campo | Exemplo |
+|---|---|
+| Servidor | `ldap://dc01.escola.local:389` ou `ldaps://dc01.escola.local:636` |
+| Base de busca (Base DN) | `DC=escola,DC=local` (ou só a OU das pessoas) |
+| Conta de serviço | `estoque-leitura@escola.local` ou o DN completo — basta permissão de **leitura** |
+| Senha da conta de serviço | fica só no servidor (no banco) e nunca volta para o navegador |
+| Quem é estudante / professor(a) | nomes de grupos ou OUs, separados por `;` (ex.: `GG-Alunos; Alunos`). Basta aparecer no DN ou nos grupos da pessoa. Quem não é nenhum dos dois aparece como funcionário(a) |
+| Atributo da matrícula / turma | padrão `employeeID` e `department`; sem turma, usa o nome da primeira OU (`OU=3A` → `3A`) |
+
+**Salvar e testar** conecta e mostra alguns nomes de exemplo. Contas desativadas não aparecem.
+Também dá para configurar por variáveis de ambiente (têm prioridade sobre a tela): `AD_URL`,
+`AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_ESTUDANTES`, `AD_PROFESSORES`,
+`AD_ATTR_MATRICULA`, `AD_ATTR_SETOR`, `AD_IGNORAR_CERTIFICADO=1`.
+
 ## Funcionalidades
 
 - **Visual:** tema claro por padrão e escuro automático (segue o sistema; dá para fixar em
@@ -186,7 +228,8 @@ reinicie o servidor (não precisa de build).
 ```
 server/   API Express + SQLite
           index.js, routes.js, auth.js, db.js (banco e migrações), model.js,
-          levantamento.js, export.js (planilha), normalize.js, vocab.js, seed.js
+          levantamento.js, emprestimos.js, ad.js (Active Directory), export.js (planilha),
+          normalize.js, vocab.js, seed.js
 src/      Front-end React (components/, App.tsx, styles.css)
 project/  Protótipo original do Claude Design (referência de design)
 chats/    Transcrição da conversa de design (decisões e iterações)

@@ -1,6 +1,15 @@
 // Acesso ao banco compartilhado pelas rotas, levantamento e planilha.
 import { db } from './db.js';
 
+/** items + unidades emprestadas (soma do que ainda não voltou dos empréstimos não cancelados) */
+export const ITEM_SELECT = `
+  SELECT i.*, COALESCE((
+    SELECT SUM(ei.qtd - ei.ok - ei.defeito - ei.perdido)
+    FROM emprestimo_itens ei JOIN emprestimos e ON e.id = ei.emprestimo_id
+    WHERE ei.item_id = i.id AND e.cancelado = 0
+  ), 0) AS qty_emprestado
+  FROM items i`;
+
 /** Linha de items → JSON da API (camelCase). */
 export const itemRow = (r) =>
   r && {
@@ -18,6 +27,8 @@ export const itemRow = (r) =>
     patrimonios: r.patrimonios,
     reporFlag: !!r.repor_flag,
     createdBy: r.created_by,
+    /** unidades fora, em empréstimos ainda não devolvidos (saíram de "em uso") */
+    qtyEmprestado: r.qty_emprestado ?? 0,
     /** carimbo da foto atual (null = sem foto); entra na URL para o cache do navegador */
     fotoTs: r.foto_ts ?? null,
     createdAt: r.created_at,
@@ -54,8 +65,8 @@ function parseJson(s) {
 }
 
 export const stmts = {
-  itemById: db.prepare('SELECT * FROM items WHERE id = ?'),
-  allItems: db.prepare('SELECT * FROM items'),
+  itemById: db.prepare(`${ITEM_SELECT} WHERE i.id = ?`),
+  allItems: db.prepare(ITEM_SELECT),
   itemNames: db.prepare('SELECT id, name FROM items'),
   insertItem: db.prepare(
     `INSERT INTO items (name, category, qty, qty_defeito, qty_descarte, min, unit, note, conservacao, location,

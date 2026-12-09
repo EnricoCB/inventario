@@ -3,6 +3,7 @@ import ExcelJS from 'exceljs';
 import { db, orgName } from './db.js';
 import { stmts, MOVEMENT_SELECT } from './model.js';
 import { itemTotal, patrimonioWarnings } from './normalize.js';
+import { listar as listarEmprestimos } from './emprestimos.js';
 import {
   CONSERVACAO,
   CLASSIFICACAO,
@@ -113,7 +114,9 @@ export function collectPlanilha({ levId = null, emitidoPor = '', now = Date.now(
     }
   }
 
-  return { orgName: orgName(), now, emitidoPor, lev, items, warns, notes, registros, antesContado };
+  // empréstimos: na posição atual, todos (histórico); no levantamento, só os que estão fora agora
+  const emprestimos = listarEmprestimos().filter((e) => !lev || e.ativo);
+  return { orgName: orgName(), now, emitidoPor, lev, items, warns, notes, registros, antesContado, emprestimos };
 }
 
 /** Retrato → JSON (os Map viram listas de pares), para guardar em lev_snapshots. */
@@ -123,7 +126,7 @@ export const snapshotToJson = (data) =>
 /** JSON de lev_snapshots → retrato aceito por buildWorkbook. */
 export function snapshotFromJson(json) {
   const o = JSON.parse(json);
-  return { ...o, warns: new Map(o.warns ?? []), notes: new Map(o.notes ?? []), registros: o.registros ?? [], antesContado: o.antesContado ?? [] };
+  return { ...o, warns: new Map(o.warns ?? []), notes: new Map(o.notes ?? []), registros: o.registros ?? [], antesContado: o.antesContado ?? [], emprestimos: o.emprestimos ?? [] };
 }
 
 // ---------- montagem ----------
@@ -187,7 +190,7 @@ function emptyRow(ws, text) {
 function sheetResumo(wb, data) {
   const { lev, items, orgName: org } = data;
   const ws = wb.addWorksheet('Resumo', { pageSetup: pageSetup(false) });
-  ws.columns = [{ width: 40 }, { width: 13 }, { width: 16 }, { width: 13 }, { width: 13 }, { width: 11 }, { width: 11 }, { width: 16 }];
+  ws.columns = [{ width: 40 }, { width: 13 }, { width: 16 }, { width: 13 }, { width: 13 }, { width: 12 }, { width: 11 }, { width: 11 }, { width: 16 }];
 
   const title = ws.addRow([lev ? `Levantamento de materiais — ${org}` : `Posição do estoque — ${org}`]);
   title.font = { bold: true, size: 14 };
@@ -241,6 +244,7 @@ function sheetResumo(wb, data) {
     'Em condições de uso',
     'Com defeito',
     'Para descarte',
+    'Emprestado',
     'Total',
     'Em falta',
     'Precisam reposição',
@@ -255,27 +259,31 @@ function sheetResumo(wb, data) {
 
   const cats = new Map();
   for (const it of items) {
-    if (!cats.has(it.category)) cats.set(it.category, { tipos: 0, uso: 0, defeito: 0, descarte: 0, falta: 0, repor: 0 });
+    if (!cats.has(it.category)) cats.set(it.category, { tipos: 0, uso: 0, defeito: 0, descarte: 0, emprestado: 0, falta: 0, repor: 0 });
     const g = cats.get(it.category);
     g.tipos += 1;
     g.uso += it.qty;
     g.defeito += it.qty_defeito;
     g.descarte += it.qty_descarte;
+    g.emprestado += it.qty_emprestado ?? 0;
     if (emFalta(it)) g.falta += 1;
     if (needsRepor(it)) g.repor += 1;
   }
   const first = head.number + 1;
   for (const [cat, g] of [...cats.entries()].sort((a, b) => compareCategory(a[0], b[0]))) {
-    const r = ws.addRow([cat, g.tipos, g.uso, g.defeito, g.descarte, null, g.falta, g.repor]);
-    r.getCell(6).value = { formula: `SUM(C${r.number}:E${r.number})`, result: g.uso + g.defeito + g.descarte };
+    const r = ws.addRow([cat, g.tipos, g.uso, g.defeito, g.descarte, g.emprestado, null, g.falta, g.repor]);
+    r.getCell(7).value = { formula: `SUM(C${r.number}:F${r.number})`, result: g.uso + g.defeito + g.descarte + g.emprestado };
   }
   const last = ws.rowCount;
-  const tot = { tipos: 0, uso: 0, defeito: 0, descarte: 0, falta: 0, repor: 0 };
+  const tot = { tipos: 0, uso: 0, defeito: 0, descarte: 0, emprestado: 0, falta: 0, repor: 0 };
   for (const g of cats.values()) for (const k of Object.keys(tot)) tot[k] += g[k];
   const totalRow = ws.addRow(['TOTAL']);
-  const totals = [tot.tipos, tot.uso, tot.defeito, tot.descarte, tot.uso + tot.defeito + tot.descarte, tot.falta, tot.repor];
+  const totals = [
+    tot.tipos, tot.uso, tot.defeito, tot.descarte, tot.emprestado,
+    tot.uso + tot.defeito + tot.descarte + tot.emprestado, tot.falta, tot.repor,
+  ];
   totals.forEach((v, i) => {
-    const col = String.fromCharCode(66 + i); // B..H
+    const col = String.fromCharCode(66 + i); // B..I
     totalRow.getCell(i + 2).value = cats.size ? { formula: `SUM(${col}${first}:${col}${last})`, result: v } : v;
   });
   totalRow.font = { bold: true };
@@ -294,6 +302,7 @@ function sheetResumo(wb, data) {
   ws.addRow(['Em condições de uso', 'funciona e pode ser usado']);
   ws.addRow(['Com defeito', 'não funciona; aguarda conserto, garantia ou laudo']);
   ws.addRow(['Para descarte', 'inservível, separado à espera de recolhimento ou baixa']);
+  ws.addRow(['Emprestado', 'fora da SERTI com alguém (aba Empréstimos), volta para o estoque na devolução']);
   return ws;
 }
 
@@ -306,6 +315,7 @@ function sheetInventario(wb, data) {
     { header: 'Em condições de uso', key: 'uso', width: 11 },
     { header: 'Com defeito', key: 'defeito', width: 10 },
     { header: 'Para descarte', key: 'descarte', width: 10 },
+    { header: 'Emprestado', key: 'emprestado', width: 11 },
     { header: 'Total', key: 'total', width: 10 },
     { header: 'Estoque mínimo', key: 'min', width: 10 },
     { header: 'Repor', key: 'repor', width: 8 },
@@ -327,6 +337,7 @@ function sheetInventario(wb, data) {
       uso: it.qty,
       defeito: it.qty_defeito,
       descarte: it.qty_descarte,
+      emprestado: it.qty_emprestado ?? 0,
       min: it.min,
       conservacao: conservacaoLabel(it.conservacao),
       situacao: situacao(it),
@@ -338,9 +349,9 @@ function sheetInventario(wb, data) {
       id: it.id,
     });
     const n = row.number;
-    row.getCell('total').value = { formula: `SUM(E${n}:G${n})`, result: itemTotal(it) };
+    row.getCell('total').value = { formula: `SUM(E${n}:H${n})`, result: itemTotal(it) };
     row.getCell('repor').value = {
-      formula: `IF(I${n}="","",MAX(0,I${n}-E${n}))`,
+      formula: `IF(J${n}="","",MAX(0,J${n}-E${n}))`,
       result: it.min == null ? '' : Math.max(0, it.min - it.qty),
     };
     const f = situacaoFill(it);
@@ -508,6 +519,67 @@ function sheetListas(wb) {
   return ws;
 }
 
+const ESTADO_LABEL = {
+  em_dia: 'Em dia', vence_hoje: 'Vence hoje', atrasado: 'Atrasado', devolvido: 'Devolvido',
+  devolvido_ocorrencia: 'Devolvido com ocorrência', cancelado: 'Cancelado',
+};
+const TIPO_PESSOA = { estudante: 'Estudante', professor: 'Professor(a)', funcionario: 'Funcionário(a)', outro: 'Outro' };
+
+function sheetEmprestimos(wb, data) {
+  const ws = tableSheet(wb, 'Empréstimos', [
+    { header: 'Nº', key: 'id', width: 7 },
+    { header: 'Situação', key: 'estado', width: 16 },
+    { header: 'Pessoa', key: 'pessoa', width: 28, wrap: true },
+    { header: 'Tipo', key: 'tipo', width: 13 },
+    { header: 'Turma/setor', key: 'setor', width: 16, wrap: true },
+    { header: 'Login', key: 'login', width: 14 },
+    { header: 'Matrícula', key: 'matricula', width: 12 },
+    { header: 'E-mail', key: 'email', width: 26 },
+    { header: 'Item', key: 'item', width: 30, wrap: true },
+    { header: 'Qtde', key: 'qtd', width: 7 },
+    { header: 'Tombos', key: 'tombos', width: 22, wrap: true },
+    { header: 'Voltou bom', key: 'ok', width: 8 },
+    { header: 'Voltou c/ defeito', key: 'defeito', width: 9 },
+    { header: 'Perdido', key: 'perdido', width: 8 },
+    { header: 'Falta devolver', key: 'pendente', width: 9 },
+    { header: 'Saiu em', key: 'saiu', width: 16, date: true },
+    { header: 'Prazo', key: 'prazo', width: 12, date: true },
+    { header: 'Devolvido em', key: 'fechado', width: 16, date: true },
+    { header: 'Finalidade', key: 'finalidade', width: 28, wrap: true },
+    { header: 'Registrado por', key: 'por', width: 14 },
+  ]);
+  for (const e of data.emprestimos) {
+    for (const l of e.itens) {
+      const row = addRow(ws, {
+        id: e.id,
+        estado: ESTADO_LABEL[e.estado] ?? e.estado,
+        pessoa: e.pessoa.nome,
+        tipo: TIPO_PESSOA[e.pessoa.tipo] ?? e.pessoa.tipo,
+        setor: e.pessoa.setor,
+        login: e.pessoa.login,
+        matricula: e.pessoa.matricula,
+        email: e.pessoa.email,
+        item: l.item,
+        qtd: l.qtd,
+        tombos: l.tombos,
+        ok: l.ok,
+        defeito: l.defeito,
+        perdido: l.perdido,
+        pendente: l.pendente,
+        saiu: xlDate(e.saiuEm),
+        prazo: xlDate(e.prazo),
+        fechado: e.fechadoEm ? xlDate(e.fechadoEm) : null,
+        finalidade: e.finalidade,
+        por: e.criadoPor,
+      });
+      if (e.estado === 'atrasado') row.getCell('estado').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+      if (e.estado === 'vence_hoje') row.getCell('estado').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+    }
+  }
+  if (!data.emprestimos.length) emptyRow(ws, 'Nenhum empréstimo registrado.');
+  return ws;
+}
+
 /** Monta o workbook a partir do retrato de collectPlanilha. */
 export function buildWorkbook(data) {
   const wb = new ExcelJS.Workbook();
@@ -518,6 +590,7 @@ export function buildWorkbook(data) {
   sheetInventario(wb, data);
   sheetDefeitoDescarte(wb, data);
   sheetReposicao(wb, data);
+  if (data.emprestimos?.length) sheetEmprestimos(wb, data);
   if (data.lev) {
     sheetRegistros(wb, data);
     if (data.antesContado.length) sheetAntesContado(wb, data);

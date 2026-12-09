@@ -1,4 +1,4 @@
-import type { Conservacao, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, User } from './types';
+import type { AdConfig, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -97,6 +97,15 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
   return parts.length ? `?${parts.join('&')}` : '';
 };
 
+export interface NovoEmprestimo {
+  /** pessoa já cadastrada ({id}) ou os dados (do AD ou digitados) */
+  pessoa: Partial<Pessoa>;
+  itens: { itemId: number; qtd: number; tombos: string }[];
+  /** data de devolução (qualquer hora do dia; o servidor usa o fim do dia) */
+  prazo: number;
+  finalidade: string;
+}
+
 export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
 
 export const api = {
@@ -161,6 +170,27 @@ export const api = {
 
   /** endereços http://IP:porta do servidor na rede (para os QR das etiquetas) */
   rede: () => request<{ enderecos: string[] }>('/rede'),
+
+  // empréstimos
+  emprestimos: () => request<Emprestimo[]>('/emprestimos'),
+  emprestimo: (id: number) => request<Emprestimo>(`/emprestimos/${id}`),
+  /** 409 { code: 'sem_saldo', item } se não houver unidades em uso suficientes */
+  criarEmprestimo: (data: NovoEmprestimo) => post<Emprestimo>('/emprestimos', data),
+  devolver: (id: number, linhas: { id: number; ok: number; defeito: number; perdido: number }[], observacao: string) =>
+    post<Emprestimo>(`/emprestimos/${id}/devolver`, { linhas, observacao }),
+  renovar: (id: number, prazo: number) => post<Emprestimo>(`/emprestimos/${id}/renovar`, { prazo }),
+  cancelarEmprestimo: (id: number, motivo: string) => post<Emprestimo>(`/emprestimos/${id}/cancelar`, { motivo }),
+  eventoEmprestimo: (id: number, tipo: 'nota' | 'cobranca', detalhe: string) =>
+    post<Emprestimo>(`/emprestimos/${id}/eventos`, { tipo, detalhe }),
+  comQuemEsta: (itemId: number) =>
+    request<{ emprestimoId: number; pessoa: string; tipo: string; qtd: number; tombos: string; prazo: number; estado: string }[]>(
+      `/items/${itemId}/emprestimos`
+    ),
+  pessoas: (q: string) =>
+    request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(`/pessoas?q=${encodeURIComponent(q)}`),
+  adConfig: () => request<AdConfig>('/ad/config'),
+  salvarAdConfig: (data: Partial<AdConfig> & { senha?: string }) => put<AdConfig>('/ad/config', data),
+  testarAd: (amostra: string) => post<{ ok: true; ms: number; exemplos: string[] }>('/ad/testar', { amostra }),
 
   // movimentações
   movements: (filters: { itemId?: number; levId?: number; kind?: MovementKind } = {}) =>

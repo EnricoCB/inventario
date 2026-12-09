@@ -65,6 +65,12 @@ export function moveDelta(m: Movement): { text: string; cls: string } {
       return { text: sum === 0 ? '⇄' : fmtDelta(sum), cls: 'estado' };
     case 'edicao':
       return { text: '✎', cls: 'zero' };
+    case 'emprestimo':
+      return { text: fmtDelta(sum), cls: 'emp' };
+    case 'devolucao':
+      return { text: fmtDelta(sum), cls: 'emp' };
+    case 'perda':
+      return { text: '!', cls: 'out' };
     default:
       // entrada/saída: um registro fora do levantamento pode trazer defeito/descarte além dos bons
       return { text: fmtDelta(sum), cls: sum > 0 ? 'in' : sum < 0 ? 'out' : 'zero' };
@@ -76,7 +82,8 @@ export function moveDelta(m: Movement): { text: string; cls: string } {
  * local) e edição: ''. Entrada pelo "Registrar item" fora do levantamento mostra baldes e local.
  */
 export function moveDetail(m: Movement): string {
-  if (m.kind === 'edicao') return '';
+  if (m.kind === 'edicao' || m.kind === 'emprestimo' || m.kind === 'perda') return '';
+  if (m.kind === 'devolucao') return fmtBuckets(m.delta, m.dDefeito ?? 0, 0);
   if (m.kind === 'mov' || !m.kind) {
     if (!(m.dDefeito ?? 0) && !(m.dDescarte ?? 0) && !m.location) return '';
     return [fmtBuckets(m.delta, m.dDefeito ?? 0, m.dDescarte ?? 0), m.location].filter(Boolean).join(' · ');

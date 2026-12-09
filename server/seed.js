@@ -119,6 +119,9 @@ const insertMovement = db.prepare(
 db.transaction(() => {
   if (force) {
     // ordem por causa das FKs (movements.lev_id → levantamentos, movements.item_id → items)
+    db.prepare('DELETE FROM emprestimo_eventos').run();
+    db.prepare('DELETE FROM emprestimo_itens').run();
+    db.prepare('DELETE FROM emprestimos').run();
     db.prepare('DELETE FROM movements').run();
     db.prepare('DELETE FROM lev_snapshots').run();
     db.prepare('DELETE FROM levantamentos').run();
@@ -145,6 +148,70 @@ db.transaction(() => {
       });
     }
   }
+
+  // empréstimos de exemplo: um atrasado, um que vence hoje, um em dia e um já devolvido
+  const byName = (n) => db.prepare('SELECT * FROM items WHERE name = ?').get(n);
+  const insPessoa = db.prepare(
+    `INSERT INTO pessoas (login, nome, email, tipo, setor, matricula, fonte, atualizado_em)
+     VALUES (?, ?, ?, ?, ?, ?, 'manual', ?)
+     ON CONFLICT DO NOTHING`
+  );
+  const pessoa = (login, nome, tipo, setor, matricula) => {
+    insPessoa.run(login, nome, `${login}@escola.local`, tipo, setor, matricula, now);
+    return db.prepare('SELECT * FROM pessoas WHERE login = ?').get(login);
+  };
+  const fim = (ms) => {
+    const d = new Date(ms);
+    d.setHours(23, 59, 59, 999);
+    return d.getTime();
+  };
+  const emprestar = (p, linhas, saiuDiasAtras, prazoDias, finalidade, devolvidoDiasAtras = null) => {
+    const saiu = now - saiuDiasAtras * D;
+    const { lastInsertRowid: id } = db
+      .prepare(
+        `INSERT INTO emprestimos (pessoa_id, pessoa_nome, pessoa_tipo, pessoa_setor, pessoa_email, pessoa_login,
+           pessoa_matricula, finalidade, saiu_em, prazo, criado_por, fechado_em)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Rafael', ?)`
+      )
+      .run(p.id, p.nome, p.tipo, p.setor, p.email, p.login, p.matricula, finalidade, saiu, fim(now + prazoDias * D),
+        devolvidoDiasAtras == null ? null : now - devolvidoDiasAtras * D);
+    for (const [nome, qtd, tombos] of linhas) {
+      const it = byName(nome);
+      if (!it || it.qty < qtd) continue;
+      const volta = devolvidoDiasAtras != null;
+      db.prepare('INSERT INTO emprestimo_itens (emprestimo_id, item_id, qtd, tombos, ok) VALUES (?, ?, ?, ?, ?)').run(
+        id, it.id, qtd, tombos ?? '', volta ? qtd : 0
+      );
+      insertMovement.run({
+        itemId: it.id, kind: 'emprestimo', delta: -qtd, dDefeito: 0, dDescarte: 0, location: '',
+        note: `Empréstimo #${id} → ${p.nome}`, who: 'Rafael', ts: saiu,
+      });
+      if (volta) {
+        insertMovement.run({
+          itemId: it.id, kind: 'devolucao', delta: qtd, dDefeito: 0, dDescarte: 0, location: '',
+          note: `Devolução #${id} · ${p.nome}`, who: 'Rafael', ts: now - devolvidoDiasAtras * D,
+        });
+      } else {
+        db.prepare('UPDATE items SET qty = qty - ? WHERE id = ?').run(qtd, it.id);
+      }
+    }
+    db.prepare("INSERT INTO emprestimo_eventos (emprestimo_id, tipo, detalhe, who, ts) VALUES (?, 'saida', ?, 'Rafael', ?)").run(
+      id, linhas.map(([n, q]) => `${q} un ${n}`).join(' · '), saiu
+    );
+    if (devolvidoDiasAtras != null) {
+      db.prepare("INSERT INTO emprestimo_eventos (emprestimo_id, tipo, detalhe, who, ts) VALUES (?, 'devolucao', 'Tudo voltou em ordem', 'Rafael', ?)").run(
+        id, now - devolvidoDiasAtras * D
+      );
+    }
+  };
+  const mariana = pessoa('mariana.costa', 'Mariana Costa', 'professor', 'Matemática', '20190311');
+  const lucas = pessoa('lucas.pereira', 'Lucas Pereira', 'estudante', '2º Ano A', '2024015');
+  const fernanda = pessoa('fernanda.lima', 'Fernanda Lima', 'professor', 'Língua Portuguesa', '20170822');
+  const pedro = pessoa('pedro.alves', 'Pedro Alves', 'estudante', '3º Ano B', '2023044');
+  emprestar(mariana, [['Notebook Lenovo ThinkPad E14', 1, '5110']], 10, -3, 'Aulas no laboratório');
+  emprestar(lucas, [['Mouse USB', 1]], 1, 0, 'Trabalho da feira de ciências');
+  emprestar(fernanda, [['Adaptador HDMI → VGA', 1], ['Cabo HDMI', 1]], 2, 5, 'Projetor da sala 12');
+  emprestar(pedro, [['Headset', 1]], 6, -2, 'Prova de inglês', 2);
 })();
 
-console.log(`Dados de demonstração carregados: ${ITEMS.length} itens.`);
+console.log(`Dados de demonstração carregados: ${ITEMS.length} itens e 4 empréstimos.`);

@@ -56,6 +56,9 @@ export function ItemBadges({ item }: { item: Item }) {
       {item.reporFlag && <span className="badge-repor" title="Marcado para reposição/substituição">REPOR</span>}
       {hasDefect(item) && <span className="badge-def">DEFEITO {item.qtyDefeito}</span>}
       {toDiscard(item) && <span className="badge-desc">DESCARTE {item.qtyDescarte}</span>}
+      {item.qtyEmprestado > 0 && (
+        <span className="badge-emp" title="Unidades emprestadas agora">EMPRESTADO {item.qtyEmprestado}</span>
+      )}
     </>
   );
 }
@@ -85,15 +88,16 @@ export function EstoqueSummary({
   lowOnly: boolean;
   onLow: () => void;
 }) {
-  let tipos = 0, uso = 0, defeito = 0, descarte = 0;
+  let tipos = 0, uso = 0, defeito = 0, descarte = 0, emprestado = 0;
   for (const it of items) {
-    const t = it.qty + it.qtyDefeito + it.qtyDescarte;
+    const t = it.qty + it.qtyDefeito + it.qtyDescarte + (it.qtyEmprestado ?? 0);
     if (t > 0) tipos += 1;
     uso += it.qty;
     defeito += it.qtyDefeito;
     descarte += it.qtyDescarte;
+    emprestado += it.qtyEmprestado ?? 0;
   }
-  const total = uso + defeito + descarte;
+  const total = uso + defeito + descarte + emprestado;
   const pct = (n: number) => (total ? `${(n / total) * 100}%` : '0%');
   const fmt = (n: number) => n.toLocaleString('pt-BR');
   return (
@@ -108,13 +112,15 @@ export function EstoqueSummary({
           Unidades <span className="summary-aside">{fmt(tipos)} {tipos === 1 ? 'tipo' : 'tipos'} com saldo</span>
         </div>
         <div className="summary-value">{fmt(total)}</div>
-        <div className="summary-bar" role="img" aria-label={`${uso} em uso, ${defeito} com defeito, ${descarte} para descarte`}>
+        <div className="summary-bar" role="img" aria-label={`${uso} em uso, ${emprestado} emprestados, ${defeito} com defeito, ${descarte} para descarte`}>
           <span className="seg uso" style={{ width: pct(uso) }} />
+          <span className="seg emprestado" style={{ width: pct(emprestado) }} />
           <span className="seg defeito" style={{ width: pct(defeito) }} />
           <span className="seg descarte" style={{ width: pct(descarte) }} />
         </div>
         <div className="summary-legend">
           <span><i className="dot uso" />Em uso <b>{fmt(uso)}</b></span>
+          {emprestado > 0 && <span><i className="dot emprestado" />Emprestado <b>{fmt(emprestado)}</b></span>}
           <span><i className="dot defeito" />Defeito <b>{fmt(defeito)}</b></span>
           <span><i className="dot descarte" />Descarte <b>{fmt(descarte)}</b></span>
         </div>
@@ -299,7 +305,7 @@ export function EstoqueView(p: Props) {
 
   const card = (it: Item) => {
     const low = isLow(it);
-    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
+    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it) || it.qtyEmprestado > 0;
     const meta = [p.groupBy === 'categoria' ? '' : it.category, p.groupBy === 'local' ? '' : it.location, it.min == null ? '' : `mín. ${it.min}`]
       .filter(Boolean)
       .join(' · ');
@@ -323,7 +329,7 @@ export function EstoqueView(p: Props) {
 
   const tile = (it: Item) => {
     const low = isLow(it);
-    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
+    const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it) || it.qtyEmprestado > 0;
     return (
       <div key={it.id} className={cls('tile', it)} {...(p.selecting ? {} : longPress(it))}>
         <button type="button" className="tile-photo" onClick={() => open(it)} aria-label={`Abrir ${it.name}`}>

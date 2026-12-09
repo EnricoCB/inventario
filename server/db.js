@@ -156,6 +156,71 @@ db.exec(`
   );
 `);
 
+// ---------- empréstimos ----------
+// Tabelas novas e aditivas (CREATE IF NOT EXISTS): não mexem em dado existente.
+// pessoas: quem pega emprestado (vinda do Active Directory ou cadastrada à mão); guardada para
+// achar de novo sem o AD. emprestimos: o cabeçalho, com um RETRATO da pessoa no momento (o AD
+// muda: turma, e-mail...). emprestimo_itens: cada item/quantidade levada e quanto voltou.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS pessoas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    login TEXT,
+    nome TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
+    tipo TEXT NOT NULL DEFAULT 'outro',
+    setor TEXT NOT NULL DEFAULT '',
+    matricula TEXT NOT NULL DEFAULT '',
+    telefone TEXT NOT NULL DEFAULT '',
+    fonte TEXT NOT NULL DEFAULT 'manual',
+    atualizado_em INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS pessoas_login ON pessoas(login COLLATE NOCASE)
+    WHERE login IS NOT NULL AND login <> '';
+
+  CREATE TABLE IF NOT EXISTS emprestimos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pessoa_id INTEGER NOT NULL REFERENCES pessoas(id),
+    pessoa_nome TEXT NOT NULL,
+    pessoa_tipo TEXT NOT NULL DEFAULT 'outro',
+    pessoa_setor TEXT NOT NULL DEFAULT '',
+    pessoa_email TEXT NOT NULL DEFAULT '',
+    pessoa_login TEXT NOT NULL DEFAULT '',
+    pessoa_matricula TEXT NOT NULL DEFAULT '',
+    pessoa_telefone TEXT NOT NULL DEFAULT '',
+    finalidade TEXT NOT NULL DEFAULT '',
+    saiu_em INTEGER NOT NULL,
+    prazo INTEGER NOT NULL,
+    criado_por TEXT NOT NULL,
+    fechado_em INTEGER,
+    cancelado INTEGER NOT NULL DEFAULT 0,
+    renovacoes INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_emprestimos_pessoa ON emprestimos(pessoa_id);
+
+  CREATE TABLE IF NOT EXISTS emprestimo_itens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    emprestimo_id INTEGER NOT NULL REFERENCES emprestimos(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    qtd INTEGER NOT NULL,
+    tombos TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL DEFAULT 0,
+    defeito INTEGER NOT NULL DEFAULT 0,
+    perdido INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_emp_itens_item ON emprestimo_itens(item_id);
+  CREATE INDEX IF NOT EXISTS idx_emp_itens_emp ON emprestimo_itens(emprestimo_id);
+
+  CREATE TABLE IF NOT EXISTS emprestimo_eventos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    emprestimo_id INTEGER NOT NULL REFERENCES emprestimos(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL,
+    detalhe TEXT NOT NULL DEFAULT '',
+    who TEXT NOT NULL,
+    ts INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_emp_eventos ON emprestimo_eventos(emprestimo_id);
+`);
+
 // ---------- configurações ----------
 
 export function getSetting(key, fallback = '') {

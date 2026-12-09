@@ -65,7 +65,9 @@ export function tomboKey(tombo) {
   return /\d/.test(k) ? k : '';
 }
 
-export const itemTotal = (it) => (it.qty ?? 0) + (it.qty_defeito ?? 0) + (it.qty_descarte ?? 0);
+/** Total que a SERTI tem do item: em uso + defeito + descarte + emprestado (fora, mas é nosso). */
+export const itemTotal = (it) =>
+  (it.qty ?? 0) + (it.qty_defeito ?? 0) + (it.qty_descarte ?? 0) + (it.qty_emprestado ?? 0);
 
 /**
  * Avisos de tombos para cada item (linhas do banco, snake_case):

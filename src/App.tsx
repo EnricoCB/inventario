@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, downloads } from './api';
-import type { EstadoPayload, ItemPatch, LoteAcao } from './api';
-import type { Item, Lev, LevAtual, Movement, User } from './types';
+import type { EstadoPayload, ItemPatch, LoteAcao, NovoEmprestimo } from './api';
+import type { Emprestimo, Item, Lev, LevAtual, Movement, User } from './types';
 import {
   categoryOptions,
   hasDefect,
@@ -21,6 +21,16 @@ import { EstoqueSkeleton, EstoqueSummary, EstoqueView, type GroupBy, type Layout
 import { BulkBar } from './components/BulkBar';
 import { ScanSheet } from './components/ScanSheet';
 import { EtiquetasPrint, EtiquetasSheet, type EtiquetasJob } from './components/Etiquetas';
+import { EmprestimosView } from './components/Emprestimos';
+import {
+  AdConfigSheet,
+  DevolverSheet,
+  EmprestimoDetalhe,
+  NovoEmprestimoSheet,
+  RenovarSheet,
+  TermoPrint,
+  TextoSheet,
+} from './components/EmprestimoSheets';
 import { codigoLocal, lerLinkDoApp } from './codigos';
 import { Exit, useClosing } from './components/Motion';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
@@ -139,6 +149,16 @@ export default function App() {
   const [scanOpen, setScanOpen] = useState(false);
   /** a primeira carga de itens já chegou (antes disso: esqueleto da lista) */
   const [loaded, setLoaded] = useState(false);
+  // empréstimos
+  const [emprestimos, setEmprestimos] = useState<Emprestimo[]>([]);
+  const [empLoaded, setEmpLoaded] = useState(false);
+  const [empOpen, setEmpOpen] = useState<Emprestimo | null>(null);
+  const [novoEmp, setNovoEmp] = useState<{ itemId?: number } | null>(null);
+  const [devolverEmp, setDevolverEmp] = useState<Emprestimo | null>(null);
+  const [renovarEmp, setRenovarEmp] = useState<Emprestimo | null>(null);
+  const [textoEmp, setTextoEmp] = useState<{ kind: 'nota' | 'cancelar'; emp: Emprestimo } | null>(null);
+  const [adOpen, setAdOpen] = useState(false);
+  const [termoEmp, setTermoEmp] = useState<Emprestimo | null>(null);
   /** painel de etiquetas: itens pré-escolhidos ([] = lista atual) */
   const [etqOpen, setEtqOpen] = useState<Item[] | null>(null);
   const [etqJob, setEtqJob] = useState<EtiquetasJob | null>(null);
@@ -234,11 +254,13 @@ export default function App() {
     // não sobrescreve o estado otimista enquanto há ajustes em voo
     if (hasPending()) return;
     const e = epoch.current;
-    const [its, atual] = await Promise.all([api.items(), api.levAtual()]);
+    const [its, atual, emps] = await Promise.all([api.items(), api.levAtual(), api.emprestimos()]);
     if (e !== epoch.current || hasPending()) return;
     freshest.current.clear();
     setItems(its);
     setLevAtual(atual);
+    setEmprestimos(emps);
+    setEmpLoaded(true);
     setLoaded(true);
   }, []);
 
@@ -394,6 +416,7 @@ export default function App() {
     else if (resumoLev) setResumoLev(null);
     else if (userModal) setUserModal(null);
     else if (registrar) setRegistrar(null);
+    else if (novoEmp) setNovoEmp(null);
     else if (drawerId != null) setDrawerId(null);
     else if (selecting) setSelecting(false);
   };
@@ -582,6 +605,152 @@ export default function App() {
     [drawerId, run, upsertItem, toast, reloadMovements, quietError, handleApiError]
   );
 
+  // ---- empréstimos ----
+
+  /** Depois de mexer num empréstimo: lista, itens (quantidades) e o detalhe aberto. */
+  const aposEmprestimo = useCallback(
+    (emp: Emprestimo) => {
+      setEmprestimos((prev) => (prev.some((x) => x.id === emp.id) ? prev.map((x) => (x.id === emp.id ? emp : x)) : [emp, ...prev]));
+      setEmpOpen((cur) => (cur && cur.id === emp.id ? emp : cur));
+      epoch.current += 1;
+      reloadLight().catch(quietError);
+      reloadMovements().catch(quietError);
+    },
+    [reloadLight, reloadMovements, quietError]
+  );
+
+  const criarEmprestimo = useCallback(
+    async (data: NovoEmprestimo): Promise<boolean> => {
+      try {
+        const emp = await run(() => api.criarEmprestimo(data));
+        aposEmprestimo(emp);
+        setNovoEmp(null);
+        setEmpOpen(emp);
+        toast(`Empréstimo #${emp.id} · ${emp.pessoa.nome}`, 6000, {
+          label: 'Desfazer',
+          run: () => {
+            setToastMsg(null);
+            api
+              .cancelarEmprestimo(emp.id, 'Desfeito logo após o registro')
+              .then((e2) => {
+                aposEmprestimo(e2);
+                setEmpOpen((cur) => (cur && cur.id === e2.id ? null : cur));
+                toast('Empréstimo desfeito · itens de volta ao estoque');
+              })
+              .catch(handleApiError);
+          },
+        });
+        return true;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'sem_saldo' && err.data?.item) upsertItem(err.data.item as Item);
+        handleApiError(err);
+        return false;
+      }
+    },
+    [run, aposEmprestimo, toast, handleApiError, upsertItem]
+  );
+
+  const devolverEmprestimo = useCallback(
+    async (linhas: { id: number; ok: number; defeito: number; perdido: number }[], obs: string): Promise<boolean> => {
+      if (!devolverEmp) return false;
+      try {
+        const emp = await run(() => api.devolver(devolverEmp.id, linhas, obs));
+        aposEmprestimo(emp);
+        setDevolverEmp(null);
+        toast(emp.ativo ? `Devolução parcial · ${emp.pendente} ainda com ${emp.pessoa.nome}` : `Devolvido · ${emp.pessoa.nome}`, 3600);
+        return true;
+      } catch (err) {
+        handleApiError(err);
+        return false;
+      }
+    },
+    [devolverEmp, run, aposEmprestimo, toast, handleApiError]
+  );
+
+  const renovarEmprestimo = useCallback(
+    async (prazo: number): Promise<boolean> => {
+      if (!renovarEmp) return false;
+      try {
+        const emp = await run(() => api.renovar(renovarEmp.id, prazo));
+        aposEmprestimo(emp);
+        setRenovarEmp(null);
+        toast(`Prazo renovado até ${new Date(emp.prazo).toLocaleDateString('pt-BR')}`, 3200);
+        return true;
+      } catch (err) {
+        handleApiError(err);
+        return false;
+      }
+    },
+    [renovarEmp, run, aposEmprestimo, toast, handleApiError]
+  );
+
+  const textoEmprestimo = useCallback(
+    async (texto: string): Promise<boolean> => {
+      if (!textoEmp) return false;
+      try {
+        const emp =
+          textoEmp.kind === 'nota'
+            ? await api.eventoEmprestimo(textoEmp.emp.id, 'nota', texto)
+            : await run(() => api.cancelarEmprestimo(textoEmp.emp.id, texto));
+        aposEmprestimo(emp);
+        setTextoEmp(null);
+        toast(textoEmp.kind === 'nota' ? 'Anotação registrada' : 'Empréstimo cancelado · itens de volta ao estoque', 3200);
+        return true;
+      } catch (err) {
+        handleApiError(err);
+        return false;
+      }
+    },
+    [textoEmp, run, aposEmprestimo, toast, handleApiError]
+  );
+
+  /** E-mail de cobrança (abre o programa de e-mail) e registra a cobrança no histórico. */
+  const cobrar = useCallback(
+    (lista: Emprestimo[]) => {
+      const comEmail = lista.filter((e) => e.pessoa.email);
+      if (!comEmail.length) {
+        toast('Ninguém da lista tem e-mail cadastrado', 3200);
+        return;
+      }
+      const org = orgName || 'Setor de TI';
+      const itens = (e: Emprestimo) => e.itens.filter((l) => l.pendente > 0).map((l) => `- ${l.pendente} ${l.unidade} ${l.item}${l.tombos ? ` (tombo ${l.tombos})` : ''}`).join('\n');
+      let href: string;
+      if (comEmail.length === 1) {
+        const e = comEmail[0];
+        const prazo = new Date(e.prazo).toLocaleDateString('pt-BR');
+        const corpo =
+          `Olá, ${e.pessoa.nome.split(' ')[0]}!\n\n` +
+          (e.estado === 'atrasado'
+            ? `O prazo de devolução do empréstimo nº ${e.id} venceu em ${prazo}. Por favor, devolva ao ${org} o quanto antes:\n\n`
+            : `Lembrete: o empréstimo nº ${e.id} deve ser devolvido ao ${org} até ${prazo}:\n\n`) +
+          `${itens(e)}\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
+        href = `mailto:${encodeURIComponent(e.pessoa.email)}?subject=${encodeURIComponent(`Devolução de equipamento — empréstimo nº ${e.id}`)}&body=${encodeURIComponent(corpo)}`;
+      } else {
+        const corpo =
+          `Olá!\n\nConsta em nosso controle um empréstimo de equipamento do ${org} com o prazo de devolução vencido em seu nome. ` +
+          `Por favor, procure o ${org} para devolver ou renovar o empréstimo.\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
+        href = `mailto:?bcc=${encodeURIComponent(comEmail.map((e) => e.pessoa.email).join(','))}&subject=${encodeURIComponent('Equipamento emprestado com prazo vencido')}&body=${encodeURIComponent(corpo)}`;
+      }
+      window.location.href = href;
+      Promise.all(comEmail.map((e) => api.eventoEmprestimo(e.id, 'cobranca', `E-mail para ${e.pessoa.email}`)))
+        .then((emps) => emps.forEach(aposEmprestimo))
+        .catch(quietError);
+      toast(comEmail.length === 1 ? `E-mail para ${comEmail[0].pessoa.email}` : `E-mail para ${comEmail.length} pessoas (em cópia oculta)`, 3600);
+    },
+    [orgName, toast, aposEmprestimo, quietError]
+  );
+
+  const imprimirTermo = useCallback((emp: Emprestimo) => {
+    setTermoEmp(emp);
+    setEmpOpen(null);
+    setTimeout(() => window.print(), 150);
+  }, []);
+  useEffect(() => {
+    const onAfter = () => setTermoEmp(null);
+    window.addEventListener('afterprint', onAfter);
+    return () => window.removeEventListener('afterprint', onAfter);
+  }, []);
+
   const applyLote = useCallback(
     async (acao: LoteAcao, valor: string | boolean): Promise<boolean> => {
       const ids = [...selected];
@@ -725,12 +894,13 @@ export default function App() {
   const goView = useCallback(
     (v: View) => {
       setView(v);
+      if (v === 'emprestimos') reloadLight().catch(quietError);
       if (v === 'relatorios') {
         reloadMovements().catch(quietError);
         reloadLevs().catch(quietError);
       }
     },
-    [reloadMovements, reloadLevs, quietError]
+    [reloadMovements, reloadLevs, reloadLight, quietError]
   );
 
   /** Código lido (foto, digitado ou QR do app): abre o item ou filtra a lista. */
@@ -951,7 +1121,7 @@ export default function App() {
   const estadoItem = estadoId != null ? items.find((i) => i.id === estadoId) : undefined;
   const andamentoOpen = levModal?.kind === 'andamento' && !!lev && lev.id === levModal.levId;
   const overlayOpen = andamentoOpen || levModal?.kind === 'encerrar' || !!resumoLev || !!userModal || iniciarOpen;
-  const sheetOpen = !!registrar || estadoId != null || overlayOpen;
+  const sheetOpen = !!registrar || estadoId != null || overlayOpen || !!novoEmp || !!empOpen || !!devolverEmp || !!renovarEmp || adOpen;
   // o Encerrar mostra o levantamento que foi aberto nele (o andamento só enquanto ele seguir aberto)
   const encerrarTarget = levModal?.kind === 'encerrar' ? levModal.lev : null;
   const encerrarAndamento = encerrarTarget && lev?.id === encerrarTarget.id ? levAtual.andamento : null;
@@ -965,6 +1135,9 @@ export default function App() {
           onRegistrar={() => openRegistrar()}
           levOpen={!!lev}
           lowCount={lowCount}
+          atrasados={emprestimos.filter((e) => e.estado === 'atrasado').length}
+          onNovoEmprestimo={() => setNovoEmp({})}
+          onAd={() => setAdOpen(true)}
           user={user}
           orgName={orgName}
           onMembros={() => setUserModal('membros')}
@@ -1116,6 +1289,37 @@ export default function App() {
               )}
               </Exit>
             </>
+          ) : view === 'emprestimos' ? (
+            <>
+              <PageHeader
+                title="Empréstimos"
+                sub="Equipamentos com estudantes, professores e funcionários"
+                className="ph-estoque"
+              >
+                <button className="btn-secondary page-btn" onClick={() => setAdOpen(true)}>
+                  <Icon name="settings" /> <span>Active Directory</span>
+                </button>
+                <button className="btn-primary page-btn" onClick={() => setNovoEmp({})}>
+                  <Icon name="plus" /> Novo empréstimo
+                </button>
+              </PageHeader>
+              <EmprestimosView
+                emprestimos={emprestimos}
+                loaded={empLoaded}
+                isMobile={isMobile}
+                onNovo={() => setNovoEmp({})}
+                onOpen={(id) => {
+                  const e = emprestimos.find((x) => x.id === id);
+                  if (e) setEmpOpen(e);
+                  api.emprestimo(id).then((d) => setEmpOpen((cur) => (cur && cur.id === id ? d : cur))).catch(quietError);
+                }}
+                onDevolver={(id) => {
+                  const e = emprestimos.find((x) => x.id === id);
+                  if (e) setDevolverEmp(e);
+                }}
+                onCobrar={cobrar}
+              />
+            </>
           ) : (
             <>
               <PageHeader title="Relatórios" sub="Movimentações, levantamentos e planilhas">
@@ -1187,10 +1391,71 @@ export default function App() {
             onRegistrar={() => openRegistrar(drawerItem.name, drawerItem.id)}
             onFoto={(file) => saveFoto(drawerItem.id, file)}
             onEtiqueta={() => setEtqOpen([drawerItem])}
+            onEmprestar={() => setNovoEmp({ itemId: drawerItem.id })}
+            onAbrirEmprestimo={(id) => {
+              api.emprestimo(id).then(setEmpOpen).catch(handleApiError);
+            }}
             onClose={() => setDrawerId(null)}
           />
         )}
         </Exit>
+
+        <Exit show={!!novoEmp}>
+          {novoEmp && (
+            <NovoEmprestimoSheet
+              items={items}
+              initialItemId={novoEmp.itemId}
+              onSubmit={criarEmprestimo}
+              onAdConfig={() => setAdOpen(true)}
+              onAuthError={handleApiError}
+              onClose={() => setNovoEmp(null)}
+            />
+          )}
+        </Exit>
+        <Exit show={!!empOpen}>
+          {empOpen && (
+            <EmprestimoDetalhe
+              emp={empOpen}
+              onDevolver={() => setDevolverEmp(empOpen)}
+              onRenovar={() => setRenovarEmp(empOpen)}
+              onCancelar={() => setTextoEmp({ kind: 'cancelar', emp: empOpen })}
+              onNota={() => setTextoEmp({ kind: 'nota', emp: empOpen })}
+              onTermo={() => imprimirTermo(empOpen)}
+              onCobrar={() => cobrar([empOpen])}
+              onAbrirItem={(itemId) => {
+                const it = items.find((i) => i.id === itemId);
+                if (it) {
+                  setEmpOpen(null);
+                  setView('estoque');
+                  openDrawer(it);
+                }
+              }}
+              onClose={() => setEmpOpen(null)}
+            />
+          )}
+        </Exit>
+        <Exit show={!!devolverEmp}>
+          {devolverEmp && <DevolverSheet emp={devolverEmp} onSubmit={devolverEmprestimo} onClose={() => setDevolverEmp(null)} />}
+        </Exit>
+        <Exit show={!!renovarEmp}>
+          {renovarEmp && <RenovarSheet emp={renovarEmp} onSubmit={renovarEmprestimo} onClose={() => setRenovarEmp(null)} />}
+        </Exit>
+        <Exit show={!!textoEmp}>
+          {textoEmp && (
+            <TextoSheet
+              title={textoEmp.kind === 'nota' ? 'Anotação' : 'Cancelar empréstimo'}
+              sub={`#${textoEmp.emp.id} · ${textoEmp.emp.pessoa.nome}`}
+              label={textoEmp.kind === 'nota' ? 'O que aconteceu' : 'Motivo (opcional)'}
+              placeholder={textoEmp.kind === 'nota' ? 'Ex.: pediu para renovar até sexta' : 'Ex.: registrado na pessoa errada'}
+              confirmLabel={textoEmp.kind === 'nota' ? 'Salvar anotação' : 'Cancelar e devolver ao estoque'}
+              danger={textoEmp.kind === 'cancelar'}
+              obrigatorio={textoEmp.kind === 'nota'}
+              onSubmit={textoEmprestimo}
+              onClose={() => setTextoEmp(null)}
+            />
+          )}
+        </Exit>
+        <Exit show={adOpen}>{adOpen && <AdConfigSheet onClose={() => setAdOpen(false)} onAuthError={handleApiError} />}</Exit>
 
         <Exit show={!!(scanOpen)}>
         {scanOpen && <ScanSheet onResult={handleCode} onClose={() => setScanOpen(false)} />}
@@ -1311,7 +1576,9 @@ export default function App() {
         </Exit>
       </div>
 
-      {etqJob ? (
+      {termoEmp ? (
+        <TermoPrint emp={termoEmp} org={orgName || 'Setor de TI'} usuario={user.name} />
+      ) : etqJob ? (
         <EtiquetasPrint job={etqJob} org={orgName || 'Setor de TI'} />
       ) : (
         <PrintDoc mode={printMode} items={items} orgName={orgName} lev={lev} date={printDate} />
