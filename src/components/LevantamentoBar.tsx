@@ -8,7 +8,8 @@ interface Props {
   tipos: number;
   /** unidades somadas (bons + defeito + descarte) */
   unidades: number;
-  onRegistrar: () => void;
+  /** (o botão Registrar fica no topo da página e na barra de abas) */
+  onRegistrar?: () => void;
   /** opcionais: o botão só aparece quando o handler é passado */
   onAndamento?: () => void;
   onEncerrar?: () => void;
@@ -17,7 +18,7 @@ interface Props {
 }
 
 /** Faixa do levantamento aberto, no Estoque, abaixo do header. */
-export function LevantamentoBar({ lev, tipos, unidades, onRegistrar, onAndamento, onEncerrar, onFolha }: Props) {
+export function LevantamentoBar({ lev, tipos, unidades, onAndamento, onEncerrar, onFolha }: Props) {
   return (
     <div className="lev-bar">
       <div className="lev-bar-info">
@@ -32,12 +33,11 @@ export function LevantamentoBar({ lev, tipos, unidades, onRegistrar, onAndamento
         </span>
       </div>
       <div className="lev-bar-actions">
-        <button className="lev-btn primary lev-registrar" onClick={onRegistrar}>Registrar item</button>
-        {onAndamento && <button className="lev-btn" onClick={onAndamento}>Andamento</button>}
+        {onAndamento && <button className="lev-btn primary" onClick={onAndamento}>Andamento</button>}
         <a className="lev-btn" href={downloads.levPlanilha(lev.id)} download>Baixar planilha</a>
         {onFolha && (
           <button className="lev-btn" onClick={onFolha} title="Folha para anotar no papel">
-            Imprimir folha em branco
+            Folha em branco
           </button>
         )}
         {onEncerrar && <button className="lev-btn" onClick={onEncerrar}>Encerrar</button>}

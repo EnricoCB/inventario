@@ -139,7 +139,10 @@ reinicie o servidor (não precisa de build).
 
 ## Funcionalidades
 
-- **Estoque (tela principal):** busca instantânea (atalho `/`), filtro por categoria,
+- **Visual:** tema claro por padrão e escuro automático (segue o sistema; dá para fixar em
+  *Tema* no menu do usuário). No computador, menu lateral com **Registrar item** sempre à mão; no
+  celular e tablet, barra de abas embaixo com o botão **Registrar** no meio, ao alcance do polegar
+- **Estoque (tela principal):** resumo no topo (tipos de item, unidades por situação, em falta), busca instantânea (atalho `/`), filtro por categoria,
   filtro "Somente em falta", ordenação por nome/categoria/quantidade, botões **+**/**−**
   na linha, popover de ajuste (aceita `+50`, `-5` ou valor absoluto, com observação),
   itens abaixo do mínimo destacados com badge **EM FALTA**
@@ -149,7 +152,7 @@ reinicie o servidor (não precisa de build).
 - **Foto do item:** tirada na hora pelo celular ou escolhida da galeria, no registro ou no detalhe do
   item (trocar/remover). O aparelho reduz a imagem antes de enviar (~300 KB); a lista mostra a
   miniatura e o detalhe amplia em tela cheia
-- **Mobile:** as linhas viram cards compactos com botões grandes para o dedo (< 700px)
+- **Celular:** lista com foto (ou ícone da categoria), selos e botões −/+ grandes para o dedo (< 700px)
 - **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações (cada edição
   fica registrada com a diferença)
 - **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,

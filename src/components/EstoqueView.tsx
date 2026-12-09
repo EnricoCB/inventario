@@ -2,6 +2,7 @@ import type { Item } from '../types';
 import { fotoUrl } from '../api';
 import { hasDefect, isLow, needsRepor, toDiscard } from '../types';
 import { fmtDate } from '../format';
+import { Icon, categoryIcon } from './Icons';
 
 export type SortKey = 'name' | 'category' | 'qty';
 export type StateFilter = 'defeito' | 'descarte' | null;
@@ -45,6 +46,79 @@ export function ItemBadges({ item }: { item: Item }) {
   );
 }
 
+/** Foto do item (miniatura) ou, sem foto, o ícone da categoria num quadrado neutro. */
+export function ItemThumb({ item, className }: { item: Item; className: string }) {
+  return (
+    <span className={`thumb ${className}`} aria-hidden="true">
+      {item.fotoTs != null ? (
+        <img src={fotoUrl(item, 'mini')} alt="" loading="lazy" />
+      ) : (
+        <Icon name={categoryIcon(item.category)} size={className === 'card-foto' ? 22 : 18} />
+      )}
+    </span>
+  );
+}
+
+/** Resumo no topo: tipos, unidades por situação (barra) e itens em falta. */
+export function EstoqueSummary({
+  items,
+  lowCount,
+  lowOnly,
+  onLow,
+}: {
+  items: Item[];
+  lowCount: number;
+  lowOnly: boolean;
+  onLow: () => void;
+}) {
+  let tipos = 0, uso = 0, defeito = 0, descarte = 0;
+  for (const it of items) {
+    const t = it.qty + it.qtyDefeito + it.qtyDescarte;
+    if (t > 0) tipos += 1;
+    uso += it.qty;
+    defeito += it.qtyDefeito;
+    descarte += it.qtyDescarte;
+  }
+  const total = uso + defeito + descarte;
+  const pct = (n: number) => (total ? `${(n / total) * 100}%` : '0%');
+  const fmt = (n: number) => n.toLocaleString('pt-BR');
+  return (
+    <div className="summary">
+      <div className="summary-card summary-tipos">
+        <div className="summary-label">Tipos de item</div>
+        <div className="summary-value">{fmt(tipos)}</div>
+        <div className="summary-sub">com saldo · {fmt(items.length)} cadastrados</div>
+      </div>
+      <div className="summary-card wide">
+        <div className="summary-label">
+          Unidades <span className="summary-aside">{fmt(tipos)} {tipos === 1 ? 'tipo' : 'tipos'} com saldo</span>
+        </div>
+        <div className="summary-value">{fmt(total)}</div>
+        <div className="summary-bar" role="img" aria-label={`${uso} em uso, ${defeito} com defeito, ${descarte} para descarte`}>
+          <span className="seg uso" style={{ width: pct(uso) }} />
+          <span className="seg defeito" style={{ width: pct(defeito) }} />
+          <span className="seg descarte" style={{ width: pct(descarte) }} />
+        </div>
+        <div className="summary-legend">
+          <span><i className="dot uso" />Em uso <b>{fmt(uso)}</b></span>
+          <span><i className="dot defeito" />Defeito <b>{fmt(defeito)}</b></span>
+          <span><i className="dot descarte" />Descarte <b>{fmt(descarte)}</b></span>
+        </div>
+      </div>
+      <button
+        type="button"
+        className={`summary-card summary-low${lowCount > 0 ? ' has' : ''}${lowOnly ? ' active' : ''}`}
+        onClick={onLow}
+        aria-pressed={lowOnly}
+      >
+        <div className="summary-label">Em falta</div>
+        <div className="summary-value">{fmt(lowCount)}</div>
+        <div className="summary-sub">{lowOnly ? 'mostrando só estes · tocar para ver todos' : 'abaixo do mínimo ou para repor'}</div>
+      </button>
+    </div>
+  );
+}
+
 export function EstoqueView(p: Props) {
   const arrow = (k: SortKey) => (p.sortKey === k ? (p.sortDir === 1 ? ' ↑' : ' ↓') : '');
 
@@ -54,29 +128,6 @@ export function EstoqueView(p: Props) {
         {p.lowCount} {p.lowCount === 1 ? 'item em falta ou para repor' : 'itens em falta ou para repor'}
       </div>
       <button className="low-bar-btn" onClick={p.onPrint}>Imprimir lista para a gestora</button>
-    </div>
-  );
-
-  const chips = (p.defectCount > 0 || p.discardCount > 0 || p.stateFilter) && (
-    <div className="state-chips">
-      {(p.defectCount > 0 || p.stateFilter === 'defeito') && (
-        <button
-          className={`state-chip amber${p.stateFilter === 'defeito' ? ' active' : ''}`}
-          aria-pressed={p.stateFilter === 'defeito'}
-          onClick={() => p.onStateFilter(p.stateFilter === 'defeito' ? null : 'defeito')}
-        >
-          Com defeito <span className="state-chip-count">{p.defectCount}</span>
-        </button>
-      )}
-      {(p.discardCount > 0 || p.stateFilter === 'descarte') && (
-        <button
-          className={`state-chip neutral${p.stateFilter === 'descarte' ? ' active' : ''}`}
-          aria-pressed={p.stateFilter === 'descarte'}
-          onClick={() => p.onStateFilter(p.stateFilter === 'descarte' ? null : 'descarte')}
-        >
-          Para descarte <span className="state-chip-count">{p.discardCount}</span>
-        </button>
-      )}
     </div>
   );
 
@@ -108,7 +159,6 @@ export function EstoqueView(p: Props) {
     return (
       <>
         {lowBar}
-        {chips}
         <div className="empty-state">
           <div className="empty-title">Nada encontrado</div>
           <div className="empty-text">
@@ -126,37 +176,33 @@ export function EstoqueView(p: Props) {
     return (
       <>
         {lowBar}
-        {chips}
         <div className="cards">
           {p.rows.map((it) => {
             const low = isLow(it);
             const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it);
-            const meta = [it.category, it.location, `mín. ${it.min == null ? '—' : it.min}`, fmtDate(it.updatedAt)]
+            const meta = [it.category, it.location, it.min == null ? '' : `mín. ${it.min}`]
               .filter(Boolean)
               .join(' · ');
             return (
               <div key={it.id} className={`card${needsRepor(it) ? ' low' : ''}`}>
-                {it.fotoTs != null && (
-                  <button type="button" className="card-foto" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`}>
-                    <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
-                  </button>
-                )}
+                <button type="button" className="card-thumb-btn" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
+                  <ItemThumb item={it} className="card-foto" />
+                </button>
                 <div className="card-info" onClick={() => p.onOpenDrawer(it)}>
-                  {/* o nome usa a largura toda (até 2 linhas); os selos vão para a linha de baixo,
-                      senão "EM FALTA" ao lado cortava nomes como "Adaptador de rede USB" em "Adaptador …" */}
                   <div className="card-name" title={it.name}>{it.name}</div>
                   <div className="card-meta">{meta}</div>
-                  {flag && (
-                    <div className="card-badges">
-                      <ItemBadges item={it} />
-                    </div>
-                  )}
                 </div>
-                <button className="card-step" aria-label={`−1 ${it.name}`} onClick={() => p.onDec(it)}>−</button>
-                <button className={`card-qty${low ? ' low' : ''}`} onClick={(e) => p.onOpenPop(it, e)}>
-                  {it.qty}
-                </button>
-                <button className="card-step" aria-label={`+1 ${it.name}`} onClick={() => p.onInc(it)}>+</button>
+                <div className="card-foot">
+                  <div className="card-badges">{flag && <ItemBadges item={it} />}</div>
+                  <div className="qty-pill">
+                    <button className="card-step" aria-label={`−1 ${it.name}`} onClick={() => p.onDec(it)}>−</button>
+                    <button className={`card-qty${low ? ' low' : ''}`} onClick={(e) => p.onOpenPop(it, e)}>
+                      {it.qty}
+                      <span className="qty-unit">{it.unit}</span>
+                    </button>
+                    <button className="card-step" aria-label={`+1 ${it.name}`} onClick={() => p.onInc(it)}>+</button>
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -168,7 +214,6 @@ export function EstoqueView(p: Props) {
   return (
     <>
       {lowBar}
-      {chips}
       <div className="table">
         <div className="table-head">
           <button className="th-btn" onClick={() => p.onSort('name')}>Item{arrow('name')}</button>
@@ -184,13 +229,13 @@ export function EstoqueView(p: Props) {
           return (
             <div key={it.id} className={`table-row${needsRepor(it) ? ' low' : ''}`}>
               <div className="cell-name">
-                {it.fotoTs != null && (
-                  <button type="button" className="row-foto" onClick={() => p.onOpenDrawer(it)} aria-label={`Foto de ${it.name}`} tabIndex={-1}>
-                    <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
-                  </button>
-                )}
-                <button className="item-name-btn" onClick={() => p.onOpenDrawer(it)}>{it.name}</button>
-                <ItemBadges item={it} />
+                <button type="button" className="row-thumb-btn" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`} tabIndex={-1}>
+                  <ItemThumb item={it} className="row-foto" />
+                </button>
+                <div className="name-stack">
+                  <button className="item-name-btn" onClick={() => p.onOpenDrawer(it)}>{it.name}</button>
+                  <ItemBadges item={it} />
+                </div>
               </div>
               <div className="cell-category">
                 <div className="cell-category-name">{it.category}</div>

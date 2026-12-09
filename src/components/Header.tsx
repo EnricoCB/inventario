@@ -1,26 +1,39 @@
 import { useEffect, useState } from 'react';
 import type { User } from '../types';
-import { downloads } from '../api';
+import { Icon } from './Icons';
 
 export type View = 'estoque' | 'relatorios';
+export type Theme = 'auto' | 'light' | 'dark';
+
+const THEME_LABEL: Record<Theme, string> = { auto: 'Automático', light: 'Claro', dark: 'Escuro' };
+
+function readTheme(): Theme {
+  try {
+    const t = localStorage.getItem('tema');
+    return t === 'light' || t === 'dark' ? t : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+/** Aplica o tema salvo neste aparelho (chamado já no carregamento, ver main.tsx). */
+export function applyTheme(t: Theme = readTheme()) {
+  const root = document.documentElement;
+  if (t === 'auto') delete root.dataset.theme;
+  else root.dataset.theme = t;
+  const dark = t === 'dark' || (t === 'auto' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e141d' : '#f4f5f7');
+}
 
 interface Props {
   view: View;
   onView: (v: View) => void;
-  search: string;
-  onSearch: (v: string) => void;
-  searchRef: React.RefObject<HTMLInputElement>;
-  category: string;
-  onCategory: (v: string) => void;
-  /** CATEGORIES ∪ categorias existentes no banco */
-  categories: string[];
-  lowOnly: boolean;
-  onToggleLow: () => void;
+  onRegistrar: () => void;
+  /** há levantamento aberto: mostra o selo no menu lateral */
+  levOpen: boolean;
   lowCount: number;
-  onNewItem: () => void;
-  onPrint: () => void;
   user: User;
-  /** nome do setor (settings.orgName), mostrado no menu */
+  /** nome do setor (settings.orgName) */
   orgName: string;
   onMembros: () => void;
   onTrocarSenha: () => void;
@@ -28,8 +41,21 @@ interface Props {
   onLogout: () => void;
 }
 
+const initialsOf = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+
+/**
+ * Casca do app: menu lateral (computador, ≥ 1000px) e, em telas menores, barra de topo
+ * + barra de abas embaixo com o botão Registrar no meio (o polegar alcança).
+ */
 export function Header(p: Props) {
-  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number; up: boolean } | null>(null);
+  const [theme, setTheme] = useState<Theme>(readTheme);
 
   // Esc fecha o menu do usuário (os outros overlays são fechados pelo App)
   useEffect(() => {
@@ -41,92 +67,107 @@ export function Header(p: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [menuPos]);
 
-  const initials = p.user.name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  const cycleTheme = () => {
+    const next: Theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto';
+    setTheme(next);
+    try {
+      if (next === 'auto') localStorage.removeItem('tema');
+      else localStorage.setItem('tema', next);
+    } catch {
+      /* sem armazenamento: vale só nesta visita */
+    }
+    applyTheme(next);
+  };
 
   const openMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    setMenuPos({ x: Math.max(8, Math.min(r.right - 232, window.innerWidth - 240)), y: r.bottom + 6 });
+    const up = r.top > window.innerHeight / 2; // botão no rodapé do menu lateral: abre para cima
+    setMenuPos({
+      x: Math.max(8, Math.min(up ? r.left : r.right - 240, window.innerWidth - 248)),
+      y: up ? window.innerHeight - r.top + 6 : r.bottom + 6,
+      up,
+    });
   };
 
+  const initials = initialsOf(p.user.name);
+  const nav = (v: View, label: string, icon: Parameters<typeof Icon>[0]['name'], extra?: React.ReactNode) => (
+    <button
+      type="button"
+      className={`tab${p.view === v ? ' active' : ''}`}
+      aria-current={p.view === v ? 'page' : undefined}
+      onClick={() => p.onView(v)}
+    >
+      <Icon name={icon} />
+      <span className="tab-label">{label}</span>
+      {extra}
+    </button>
+  );
+
   return (
-    <header className="header">
-      <div className="header-inner">
+    <>
+      {/* computador */}
+      <aside className="sidebar">
         <div className="brand">
           <div className="brand-logo">TI</div>
-          <div className="brand-name">Estoque</div>
+          <div className="brand-text">
+            <div className="brand-name">Estoque TI</div>
+            <div className="brand-org">{p.orgName || 'Setor de TI'}</div>
+          </div>
         </div>
-        <nav className="tabs">
-          <button className={`tab${p.view === 'estoque' ? ' active' : ''}`} onClick={() => p.onView('estoque')}>
-            Estoque
-          </button>
-          <button className={`tab${p.view === 'relatorios' ? ' active' : ''}`} onClick={() => p.onView('relatorios')}>
-            Relatórios
-          </button>
+        <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
+          <Icon name="plus" /> Registrar item
+        </button>
+        <nav className="side-nav" aria-label="Seções">
+          {nav('estoque', 'Estoque', 'box', p.lowCount > 0 && <span className="tab-count red">{p.lowCount}</span>)}
+          {nav('relatorios', 'Relatórios', 'chart', p.levOpen && <span className="tab-dot" title="Levantamento em andamento" />)}
         </nav>
-        {p.view === 'estoque' ? (
-          <>
-            <div className="search-wrap">
-              <input
-                ref={p.searchRef}
-                className="search-input"
-                value={p.search}
-                onChange={(e) => p.onSearch(e.target.value)}
-                placeholder="Buscar item, local, tombo…  ( / )"
-              />
-            </div>
-            <select className="category-select" value={p.category} onChange={(e) => p.onCategory(e.target.value)}>
-              {['Todas', ...p.categories].map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <button
-              className={`low-filter-btn${p.lowOnly ? ' active' : ''}`}
-              title="Abaixo do estoque mínimo ou marcados para reposição"
-              onClick={p.onToggleLow}
-            >
-              <span className="low-dot" />
-              Somente em falta
-              <span className="low-count">{p.lowCount}</span>
-            </button>
-            <button className="btn-primary" onClick={p.onNewItem}>+ Novo item</button>
-          </>
-        ) : (
-          <>
-            <div className="header-spacer" />
-            <a
-              className="btn-secondary btn-link hdr-btn"
-              href={downloads.estoquePlanilha}
-              download
-              title="Planilha .xlsx com a posição atual do estoque"
-            >
-              <span className="only-desktop">Baixar planilha (.xlsx)</span>
-              <span className="only-mobile">Planilha .xlsx</span>
-            </a>
-            <button className="btn-primary" onClick={p.onPrint}>
-              Imprimir <span className="only-desktop">lista de </span>faltas
-            </button>
-          </>
-        )}
-        <button className="user-chip" title={p.user.name} onClick={openMenu}>{initials}</button>
-      </div>
+        <div className="sidebar-spacer" />
+        <button type="button" className="user-chip side-user" title={p.user.name} onClick={openMenu}>
+          <span className="avatar">{initials}</span>
+          <span className="side-user-name">{p.user.name}</span>
+          <Icon name="more" />
+        </button>
+      </aside>
+
+      {/* celular e tablet */}
+      <header className="topbar">
+        <div className="brand-logo">TI</div>
+        <div className="topbar-title">{p.view === 'estoque' ? 'Estoque' : 'Relatórios'}</div>
+        <button type="button" className="user-chip" title={p.user.name} onClick={openMenu}>
+          <span className="avatar">{initials}</span>
+        </button>
+      </header>
+      <nav className="tabbar" aria-label="Seções">
+        {nav('estoque', 'Estoque', 'box')}
+        <button type="button" className="fab" onClick={p.onRegistrar} aria-label="Registrar item">
+          <Icon name="plus" />
+          <span>Registrar</span>
+        </button>
+        {nav('relatorios', 'Relatórios', 'chart')}
+      </nav>
+
       {menuPos && (
         <>
           <div className="pop-backdrop" onClick={() => setMenuPos(null)} />
-          <div className="user-menu" role="menu" style={{ left: menuPos.x, top: menuPos.y }}>
-            <div className="user-menu-name">{p.user.name}</div>
-            <div className="user-menu-sub">conectado{p.orgName ? ` · ${p.orgName}` : ''}</div>
+          <div
+            className="user-menu"
+            role="menu"
+            style={menuPos.up ? { left: menuPos.x, bottom: menuPos.y } : { left: menuPos.x, top: menuPos.y }}
+          >
+            <div className="user-menu-head">
+              <span className="avatar lg">{initials}</span>
+              <div className="user-menu-who">
+                <div className="user-menu-name">{p.user.name}</div>
+                <div className="user-menu-sub">conectado{p.orgName ? ` · ${p.orgName}` : ''}</div>
+              </div>
+            </div>
             {(
               [
-                ['Membros da equipe', p.onMembros],
-                ['Trocar minha senha', p.onTrocarSenha],
-                ['Nome do setor', p.onNomeSetor],
+                ['Membros da equipe', p.onMembros, 'users'],
+                ['Trocar minha senha', p.onTrocarSenha, 'key'],
+                ['Nome do setor', p.onNomeSetor, 'tag'],
               ] as const
-            ).map(([label, fn]) => (
+            ).map(([label, fn, icon]) => (
               <button
                 key={label}
                 role="menuitem"
@@ -136,9 +177,13 @@ export function Header(p: Props) {
                   fn();
                 }}
               >
-                {label}
+                <Icon name={icon} /> {label}
               </button>
             ))}
+            <button role="menuitem" className="user-menu-item" onClick={cycleTheme}>
+              <Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'contrast'} /> Tema:{' '}
+              <b className="user-menu-value">{THEME_LABEL[theme]}</b>
+            </button>
             <div className="user-menu-sep" />
             <button
               role="menuitem"
@@ -148,11 +193,123 @@ export function Header(p: Props) {
                 p.onLogout();
               }}
             >
-              Sair
+              <Icon name="logout" /> Sair
             </button>
           </div>
         </>
       )}
-    </header>
+    </>
+  );
+}
+
+/** Título da página + ações (Registrar, planilha, impressão). */
+export function PageHeader({
+  title,
+  sub,
+  className = '',
+  children,
+}: {
+  title: string;
+  sub?: React.ReactNode;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className={`header page-header ${className}`}>
+      <div className="page-title-wrap">
+        <h1 className="page-title">{title}</h1>
+        {sub && <div className="page-sub">{sub}</div>}
+      </div>
+      {children && <div className="page-actions">{children}</div>}
+    </div>
+  );
+}
+
+/** Busca, categoria e filtros rápidos da tela Estoque. */
+export function EstoqueToolbar(p: {
+  search: string;
+  onSearch: (v: string) => void;
+  searchRef: React.RefObject<HTMLInputElement>;
+  category: string;
+  onCategory: (v: string) => void;
+  categories: string[];
+  lowOnly: boolean;
+  onToggleLow: () => void;
+  lowCount: number;
+  stateFilter: 'defeito' | 'descarte' | null;
+  onStateFilter: (f: 'defeito' | 'descarte' | null) => void;
+  defectCount: number;
+  discardCount: number;
+  onClearFilters: () => void;
+}) {
+  const none = !p.lowOnly && !p.stateFilter;
+  return (
+    <div className="toolbar">
+      <div className="toolbar-row">
+        <label className="search-wrap">
+          <Icon name="search" />
+          <input
+            ref={p.searchRef}
+            className="search-input"
+            type="search"
+            value={p.search}
+            onChange={(e) => p.onSearch(e.target.value)}
+            placeholder="Buscar item, local, tombo…"
+            aria-label="Buscar"
+          />
+          <kbd className="search-kbd">/</kbd>
+        </label>
+        <select
+          className="category-select"
+          value={p.category}
+          onChange={(e) => p.onCategory(e.target.value)}
+          aria-label="Categoria"
+        >
+          {['Todas', ...p.categories].map((c) => (
+            <option key={c} value={c}>{c === 'Todas' ? 'Categorias' : c}</option>
+          ))}
+        </select>
+      </div>
+      <div className="filter-pills" role="group" aria-label="Filtros">
+        <button
+          type="button"
+          className={`pill${none ? ' active' : ''}`}
+          aria-pressed={none}
+          onClick={() => {
+            if (p.lowOnly) p.onToggleLow();
+            if (p.stateFilter) p.onStateFilter(null);
+          }}
+        >
+          Todos
+        </button>
+        <button
+          type="button"
+          className={`pill low-filter-btn${p.lowOnly ? ' active' : ''}`}
+          aria-pressed={p.lowOnly}
+          title="Abaixo do estoque mínimo ou marcados para reposição"
+          onClick={p.onToggleLow}
+        >
+          <span className="low-dot" />
+          Em falta
+          <span className="low-count">{p.lowCount}</span>
+        </button>
+        <button
+          type="button"
+          className={`pill state-chip amber${p.stateFilter === 'defeito' ? ' active' : ''}`}
+          aria-pressed={p.stateFilter === 'defeito'}
+          onClick={() => p.onStateFilter(p.stateFilter === 'defeito' ? null : 'defeito')}
+        >
+          Com defeito <span className="state-chip-count">{p.defectCount}</span>
+        </button>
+        <button
+          type="button"
+          className={`pill state-chip neutral${p.stateFilter === 'descarte' ? ' active' : ''}`}
+          aria-pressed={p.stateFilter === 'descarte'}
+          onClick={() => p.onStateFilter(p.stateFilter === 'descarte' ? null : 'descarte')}
+        >
+          Para descarte <span className="state-chip-count">{p.discardCount}</span>
+        </button>
+      </div>
+    </div>
   );
 }

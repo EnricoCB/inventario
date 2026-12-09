@@ -14,8 +14,9 @@ import {
 } from './types';
 import { triggerDownload } from './lev';
 import { FotoError, prepararFoto } from './foto';
-import { Header, type View } from './components/Header';
-import { EstoqueView, type SortKey, type StateFilter } from './components/EstoqueView';
+import { EstoqueToolbar, Header, PageHeader, type View } from './components/Header';
+import { Icon } from './components/Icons';
+import { EstoqueSummary, EstoqueView, type SortKey, type StateFilter } from './components/EstoqueView';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
 import { QtyPopover } from './components/QtyPopover';
 import { RegistrarSheet, type RegistroRequest, type RegistroResult } from './components/RegistrarSheet';
@@ -733,8 +734,6 @@ export default function App() {
   const estadoItem = estadoId != null ? items.find((i) => i.id === estadoId) : undefined;
   const andamentoOpen = levModal?.kind === 'andamento' && !!lev && lev.id === levModal.levId;
   const overlayOpen = andamentoOpen || levModal?.kind === 'encerrar' || !!resumoLev || !!userModal || iniciarOpen;
-  const fabVisible =
-    isMobile && !!lev && view === 'estoque' && !registrar && drawerId == null && estadoId == null && !overlayOpen;
   const sheetOpen = !!registrar || estadoId != null || overlayOpen;
   // o Encerrar mostra o levantamento que foi aberto nele (o andamento só enquanto ele seguir aberto)
   const encerrarTarget = levModal?.kind === 'encerrar' ? levModal.lev : null;
@@ -742,21 +741,13 @@ export default function App() {
 
   return (
     <>
-      <div className={`app screen-only${fabVisible ? ' has-fab' : ''}${sheetOpen ? ' sheet-open' : ''}`}>
+      <div className={`app screen-only${sheetOpen ? ' sheet-open' : ''}`}>
         <Header
           view={view}
           onView={goView}
-          search={search}
-          onSearch={setSearch}
-          searchRef={searchRef}
-          category={category}
-          onCategory={setCategory}
-          categories={categories}
-          lowOnly={lowOnly}
-          onToggleLow={() => setLowOnly((v) => !v)}
+          onRegistrar={() => openRegistrar()}
+          levOpen={!!lev}
           lowCount={lowCount}
-          onNewItem={() => openRegistrar()}
-          onPrint={() => doPrint('faltas')}
           user={user}
           orgName={orgName}
           onMembros={() => setUserModal('membros')}
@@ -767,6 +758,18 @@ export default function App() {
         <main className="main">
           {view === 'estoque' ? (
             <>
+              <PageHeader
+                title="Estoque"
+                className="ph-estoque"
+                sub={`${items.length.toLocaleString('pt-BR')} ${items.length === 1 ? 'item cadastrado' : 'itens cadastrados'}${orgName ? ` · ${orgName}` : ''}`}
+              >
+                <button className="btn-secondary page-btn only-desktop-flex" onClick={() => doPrint('faltas')}>
+                  <Icon name="printer" /> Imprimir faltas
+                </button>
+                <button className="btn-primary page-btn" onClick={() => openRegistrar()}>
+                  <Icon name="plus" /> Registrar item
+                </button>
+              </PageHeader>
               {lev && (
                 <LevantamentoBar
                   lev={lev}
@@ -777,6 +780,32 @@ export default function App() {
                   onEncerrar={openEncerrar}
                   onFolha={() => doPrint('folha')}
                 />
+              )}
+              {items.length > 0 && (
+                <>
+                  <EstoqueSummary items={items} lowCount={lowCount} lowOnly={lowOnly} onLow={() => setLowOnly((v) => !v)} />
+                  <EstoqueToolbar
+                    search={search}
+                    onSearch={setSearch}
+                    searchRef={searchRef}
+                    category={category}
+                    onCategory={setCategory}
+                    categories={categories}
+                    lowOnly={lowOnly}
+                    onToggleLow={() => setLowOnly((v) => !v)}
+                    lowCount={lowCount}
+                    stateFilter={stateFilter}
+                    onStateFilter={setStateFilter}
+                    defectCount={defectCount}
+                    discardCount={discardCount}
+                    onClearFilters={() => {
+                      setSearch('');
+                      setCategory('Todas');
+                      setLowOnly(false);
+                      setStateFilter(null);
+                    }}
+                  />
+                </>
               )}
               <EstoqueView
                 rows={rows}
@@ -810,29 +839,43 @@ export default function App() {
               />
             </>
           ) : (
-            <RelatoriosView
-              items={items}
-              movements={movements}
-              period={reportPeriod}
-              onPeriod={setReportPeriod}
-              lev={lev}
-              andamento={levAtual.andamento}
-              levs={levs}
-              onStartLev={() => setIniciarOpen(true)}
-              onAndamento={openAndamento}
-              onEncerrar={openEncerrar}
-              onPrintFolha={() => doPrint('folha')}
-              onResumo={setResumoLev}
-              onShow={showFromReport}
-            />
+            <>
+              <PageHeader title="Relatórios" sub="Movimentações, levantamentos e planilhas">
+                <a
+                  className="btn-secondary btn-link page-btn hdr-btn"
+                  href={downloads.estoquePlanilha}
+                  download
+                  title="Planilha .xlsx com a posição atual do estoque"
+                >
+                  <Icon name="download" />
+                  <span className="only-desktop">Baixar planilha (.xlsx)</span>
+                  <span className="only-mobile">Planilha .xlsx</span>
+                </a>
+                <button className="btn-primary page-btn" onClick={() => doPrint('faltas')}>
+                  <Icon name="printer" />
+                  <span>
+                    Imprimir <span className="only-desktop">lista de </span>faltas
+                  </span>
+                </button>
+              </PageHeader>
+              <RelatoriosView
+                items={items}
+                movements={movements}
+                period={reportPeriod}
+                onPeriod={setReportPeriod}
+                lev={lev}
+                andamento={levAtual.andamento}
+                levs={levs}
+                onStartLev={() => setIniciarOpen(true)}
+                onAndamento={openAndamento}
+                onEncerrar={openEncerrar}
+                onPrintFolha={() => doPrint('folha')}
+                onResumo={setResumoLev}
+                onShow={showFromReport}
+              />
+            </>
           )}
         </main>
-
-        {fabVisible && (
-          <button className="fab" onClick={() => openRegistrar()} aria-label="Registrar item">
-            <span className="fab-plus">+</span> Registrar
-          </button>
-        )}
 
         {popItem && pop && (
           <QtyPopover
