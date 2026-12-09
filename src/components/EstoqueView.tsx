@@ -332,7 +332,7 @@ export function EstoqueView(p: Props) {
     const flag = low || it.reporFlag || hasDefect(it) || toDiscard(it) || it.qtyEmprestado > 0;
     return (
       <div key={it.id} className={cls('tile', it)} {...(p.selecting ? {} : longPress(it))}>
-        <button type="button" className="tile-photo" onClick={() => open(it)} aria-label={`Abrir ${it.name}`}>
+        <button type="button" className={`tile-photo${it.fotoTs != null ? "" : " sem-foto"}`} onClick={() => open(it)} aria-label={`Abrir ${it.name}`}>
           {it.fotoTs != null ? (
             <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
           ) : (

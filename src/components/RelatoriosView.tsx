@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { Andamento, Item, Lev, Movement } from '../types';
 import { kindLabel, moveSum, needsRepor, total } from '../types';
 import { downloads } from '../api';
-import { REDUNDANT_NOTES, fmtDate, fmtDateTime, fmtDelta, fmtNum, moveDelta, moveDetail } from '../format';
+import { REDUNDANT_NOTES, fmtDateTime, fmtDelta, fmtNum, moveDelta, moveDetail } from '../format';
 
 export type ShowFilter = 'falta' | 'defeito' | 'descarte';
 
@@ -91,6 +91,18 @@ function groupRows(moves: Movement[]): MoveRow[] {
     rows.push({ key: String(m.id), m });
   }
   return rows;
+}
+
+/** "Hoje", "Ontem", "seg., 07/12" — cabeçalho de cada dia na lista de movimentações */
+function rotuloDia(ts: number) {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  const h = new Date();
+  h.setHours(0, 0, 0, 0);
+  const n = Math.round((h.getTime() - d.getTime()) / 86400000);
+  if (n === 0) return 'Hoje';
+  if (n === 1) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: d.getFullYear() === h.getFullYear() ? undefined : 'numeric' });
 }
 
 export function RelatoriosView(p: Props) {
@@ -281,12 +293,16 @@ export function RelatoriosView(p: Props) {
           <div className="moves-count">{data.rows.length} registros</div>
         </div>
         {shown.length > 0 ? (
-          shown.map(({ key, m, zerados }) => {
+          shown.map(({ key, m, zerados }, i) => {
+            const dia = rotuloDia(m.ts);
+            const novoDia = i === 0 || rotuloDia(shown[i - 1].m.ts) !== dia;
             const d = zerados ? { text: fmtDelta(zerados.sum), cls: 'zero' } : moveDelta(m);
             const detail = zerados ? '' : moveDetail(m);
             const note = !zerados && m.note && !REDUNDANT_NOTES.has(m.note) ? m.note : '';
             return (
-              <div key={key} className="move-row">
+              <Fragment key={key}>
+              {novoDia && <div className="move-day">{dia}</div>}
+              <div className="move-row">
                 <div className={`move-delta ${d.cls}`}>{d.text}</div>
                 <div className="move-body">
                   <span className={`move-kind ${kindTone(m)}`}>{kindLabel(m)}</span>
@@ -297,9 +313,10 @@ export function RelatoriosView(p: Props) {
                   {note && <span className="move-note"> — {m.kind === 'edicao' ? note : `“${note}”`}</span>}
                 </div>
                 <div className="move-meta">
-                  {fmtDate(m.ts)} · {m.who}
+                  {new Date(m.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} · {m.who}
                 </div>
               </div>
+              </Fragment>
             );
           })
         ) : (

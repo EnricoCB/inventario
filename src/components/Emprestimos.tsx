@@ -57,6 +57,121 @@ const naAba = (e: Emprestimo, a: Aba) =>
 
 const ORDEM: Record<EstadoEmprestimo, number> = { atrasado: 0, vence_hoje: 1, em_dia: 2, devolvido_ocorrencia: 3, devolvido: 4, cancelado: 5 };
 
+// ---------------------------------------------------------------- agenda de devoluções
+
+const DIAS_AGENDA = 7;
+const dia0 = (ms: number) => {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+const isoDe = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+/** dia do prazo, ou 'depois' quando passa da janela da agenda */
+function chaveDia(prazo: number) {
+  const hoje = dia0(Date.now());
+  const n = Math.round((dia0(prazo) - hoje) / 86400000);
+  return n >= DIAS_AGENDA ? 'depois' : isoDe(prazo);
+}
+const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+/**
+ * Agenda das devoluções: uma coluna por dia (atrasados, hoje, amanhã… e "depois"), com quantos voltam e
+ * quem traz. Clicar num dia filtra a lista. Substitui os cartões de número (que só repetiam as abas).
+ */
+function Agenda({
+  emprestimos,
+  dia,
+  onDia,
+  unidadesFora,
+  devolvidos30,
+  abaAtrasados,
+}: {
+  emprestimos: Emprestimo[];
+  dia: string | null;
+  onDia: (d: string) => void;
+  unidadesFora: number;
+  devolvidos30: number;
+  abaAtrasados: boolean;
+}) {
+  const ativos = emprestimos.filter((e) => e.ativo);
+  const hoje = dia0(Date.now());
+  const colunas: { key: string; titulo: string; sub: string; tom: string; lista: Emprestimo[] }[] = [];
+  const atrasados = ativos.filter((e) => e.estado === 'atrasado');
+  colunas.push({
+    key: 'atrasados',
+    titulo: 'Atrasados',
+    sub: atrasados.length ? `há até ${Math.max(...atrasados.map((e) => e.diasAtraso))} d` : 'nenhum',
+    tom: atrasados.length ? 'late' : 'zero',
+    lista: atrasados,
+  });
+  for (let i = 0; i < DIAS_AGENDA; i++) {
+    const ms = hoje + i * 86400000 + 12 * 3600000;
+    const d = new Date(ms);
+    const key = isoDe(ms);
+    const lista = ativos.filter((e) => e.estado !== 'atrasado' && chaveDia(e.prazo) === key);
+    colunas.push({
+      key,
+      titulo: i === 0 ? 'Hoje' : i === 1 ? 'Amanhã' : SEMANA[d.getDay()],
+      sub: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`,
+      tom: i === 0 ? (lista.length ? 'today' : 'zero') : lista.length ? 'ok' : 'zero',
+      lista,
+    });
+  }
+  const depois = ativos.filter((e) => e.estado !== 'atrasado' && chaveDia(e.prazo) === 'depois');
+  colunas.push({ key: 'depois', titulo: 'Depois', sub: depois.length ? 'mais de 1 semana' : '—', tom: depois.length ? 'ok' : 'zero', lista: depois });
+
+  return (
+    <section className="agenda" aria-label="Agenda de devoluções">
+      <div className="agenda-head">
+        <div>
+          <h2 className="agenda-title">Devoluções</h2>
+          <div className="agenda-sub">
+            <b>{ativos.length}</b> {ativos.length === 1 ? 'empréstimo aberto' : 'empréstimos abertos'} · <b>{unidadesFora}</b>{' '}
+            {unidadesFora === 1 ? 'unidade fora' : 'unidades fora'}
+            <span className="so-desk"> · {devolvidos30} {devolvidos30 === 1 ? 'devolvido' : 'devolvidos'} em 30 dias</span>
+          </div>
+        </div>
+        {dia && (
+          <button type="button" className="link-btn" onClick={() => onDia(dia)}>
+            Ver todos os dias
+          </button>
+        )}
+      </div>
+      <div className="agenda-dias" role="list">
+        {colunas.map((c) => {
+          const ativo = c.key === 'atrasados' ? abaAtrasados : dia === c.key;
+          const qtd = c.lista.length;
+          return (
+            <button
+              key={c.key}
+              type="button"
+              role="listitem"
+              className={`agenda-dia ${c.tom}${ativo ? ' active' : ''}${c.key === 'atrasados' ? ' sep' : ''}`}
+              onClick={() => onDia(c.key)}
+              disabled={!qtd && !ativo}
+              aria-pressed={ativo}
+              aria-label={`${c.titulo} ${c.sub}: ${qtd} ${qtd === 1 ? 'devolução' : 'devoluções'}`}
+            >
+              <span className="agenda-dia-t">{c.titulo}</span>
+              <span className="agenda-dia-s">{c.sub}</span>
+              <span className="agenda-dia-n">{qtd || '·'}</span>
+              <span className="agenda-rostos">
+                {c.lista.slice(0, 3).map((e) => (
+                  <Avatar key={e.id} nome={e.pessoa.nome} tipo={e.pessoa.tipo} size="sm" />
+                ))}
+                {qtd > 3 && <span className="agenda-mais">+{qtd - 3}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function EmprestimosView({
   emprestimos,
   loaded,
@@ -77,6 +192,8 @@ export function EmprestimosView({
   const [aba, setAba] = useState<Aba>('abertos');
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState<TipoPessoa | 'todos'>('todos');
+  /** dia escolhido na agenda (chave yyyy-mm-dd ou 'depois') */
+  const [dia, setDia] = useState<string | null>(null);
 
   const cont = useMemo(() => {
     const c: Record<Aba, number> = { abertos: 0, atrasados: 0, hoje: 0, devolvidos: 0, todos: emprestimos.length };
@@ -92,6 +209,7 @@ export function EmprestimosView({
     const k = normalizeName(busca);
     return emprestimos
       .filter((e) => naAba(e, aba))
+      .filter((e) => !dia || (e.ativo && e.estado !== 'atrasado' && chaveDia(e.prazo) === dia))
       .filter((e) => tipo === 'todos' || e.pessoa.tipo === tipo)
       .filter(
         (e) =>
@@ -102,7 +220,7 @@ export function EmprestimosView({
           ).includes(k)
       )
       .sort((a, b) => ORDEM[a.estado] - ORDEM[b.estado] || (a.ativo ? a.prazo - b.prazo : (b.fechadoEm ?? 0) - (a.fechadoEm ?? 0)));
-  }, [emprestimos, aba, tipo, busca]);
+  }, [emprestimos, aba, tipo, busca, dia]);
 
   if (!loaded) {
     return <div className="skeleton"><div className="sk sk-search" /><div className="sk" style={{ height: 300, borderRadius: 12 }} /></div>;
@@ -110,28 +228,18 @@ export function EmprestimosView({
 
   return (
     <>
-      <div className="summary emp-summary">
-        <button type="button" className={`summary-card emp-card${aba === 'abertos' ? ' active' : ''}`} onClick={() => setAba('abertos')}>
-          <div className="summary-label">Em aberto</div>
-          <div className="summary-value">{cont.abertos}</div>
-          <div className="summary-sub">{unidadesFora} {unidadesFora === 1 ? 'unidade fora' : 'unidades fora'}</div>
-        </button>
-        <button type="button" className={`summary-card emp-card late${cont.atrasados ? ' has' : ''}${aba === 'atrasados' ? ' active' : ''}`} onClick={() => setAba('atrasados')}>
-          <div className="summary-label">Atrasados</div>
-          <div className="summary-value">{cont.atrasados}</div>
-          <div className="summary-sub">{cont.atrasados ? 'passaram do prazo' : 'nenhum atraso'}</div>
-        </button>
-        <button type="button" className={`summary-card emp-card warn${cont.hoje ? ' has' : ''}${aba === 'hoje' ? ' active' : ''}`} onClick={() => setAba('hoje')}>
-          <div className="summary-label">Vencem hoje</div>
-          <div className="summary-value">{cont.hoje}</div>
-          <div className="summary-sub">devolver até o fim do dia</div>
-        </button>
-        <button type="button" className={`summary-card emp-card${aba === 'devolvidos' ? ' active' : ''}`} onClick={() => setAba('devolvidos')}>
-          <div className="summary-label">Devolvidos</div>
-          <div className="summary-value">{devolvidos30}</div>
-          <div className="summary-sub">nos últimos 30 dias</div>
-        </button>
-      </div>
+      <Agenda
+        emprestimos={emprestimos}
+        dia={dia}
+        onDia={(d) => {
+          if (d === 'atrasados') { setDia(null); setAba(aba === 'atrasados' ? 'abertos' : 'atrasados'); return; }
+          setAba('abertos');
+          setDia(dia === d ? null : d);
+        }}
+        unidadesFora={unidadesFora}
+        devolvidos30={devolvidos30}
+        abaAtrasados={aba === 'atrasados'}
+      />
 
       <div className="toolbar">
         <div className="toolbar-row emp-toolbar">
@@ -166,7 +274,7 @@ export function EmprestimosView({
               role="tab"
               aria-selected={aba === a.v}
               className={`pill emp-tab${aba === a.v ? ' active' : ''}${a.v === 'atrasados' && cont.atrasados ? ' late' : ''}`}
-              onClick={() => setAba(a.v)}
+              onClick={() => { setAba(a.v); setDia(null); }}
             >
               {a.l} <span className="state-chip-count">{cont[a.v]}</span>
             </button>

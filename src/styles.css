@@ -2604,3 +2604,148 @@ button, a.btn-link, .pill, .tab {
 .sheet-foot .btn-cancel, .sheet-foot .btn-secondary { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .sheet .drawer-section-title { margin-top: 18px; }
 .emp-itens-det + .drawer-section-title, .emp-finalidade + .drawer-section-title { margin-top: 18px; }
+
+/* ===== Agenda de devoluções (Empréstimos) ===== */
+.agenda {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px 16px 12px; margin-bottom: 16px;
+}
+.agenda-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.agenda-title { margin: 0; font-size: 15px; font-weight: 700; }
+.agenda-sub { font-size: 12.5px; color: var(--text-2); margin-top: 2px; }
+.agenda-sub b { color: var(--text); font-weight: 600; }
+.agenda-dias { display: grid; grid-template-columns: repeat(9, minmax(84px, 1fr)); gap: 0; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+.agenda-dia {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  min-height: 112px; padding: 9px 10px 10px;
+  background: var(--surface); border: none; border-left: 1px solid var(--border);
+  text-align: left; color: var(--text); font: inherit; cursor: pointer;
+}
+.agenda-dia:first-child { border-left: none; }
+.agenda-dia.sep { border-right: 2px solid var(--border-2); }
+.agenda-dia + .agenda-dia.sep, .agenda-dia.sep + .agenda-dia { border-left: none; }
+.agenda-dia:hover:not(:disabled) { background: var(--hover); }
+.agenda-dia:disabled { cursor: default; }
+.agenda-dia-t { font-size: 12.5px; font-weight: 600; text-transform: capitalize; }
+.agenda-dia-s { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.agenda-dia-n { margin-top: 6px; font-size: 24px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.agenda-dia.zero .agenda-dia-n { color: var(--border-3); font-weight: 400; }
+.agenda-dia.zero .agenda-dia-t { color: var(--text-2); font-weight: 500; }
+.agenda-dia.late { background: var(--red-bg); }
+.agenda-dia.late .agenda-dia-t, .agenda-dia.late .agenda-dia-n { color: var(--red-soft); }
+.agenda-dia.today { background: var(--amber-bg); }
+.agenda-dia.today .agenda-dia-t, .agenda-dia.today .agenda-dia-n { color: var(--amber-soft); }
+.agenda-dia.active { box-shadow: inset 0 -3px 0 var(--accent); }
+.agenda-dia.late.active { box-shadow: inset 0 -3px 0 var(--red); }
+.agenda-dia.today.active { box-shadow: inset 0 -3px 0 var(--amber); }
+.agenda-rostos { display: flex; align-items: center; margin-top: auto; padding-top: 8px; min-height: 30px; }
+.agenda-rostos .p-avatar { width: 24px; height: 24px; font-size: 9.5px; margin-right: -6px; box-shadow: 0 0 0 2px var(--surface); }
+.agenda-dia.late .agenda-rostos .p-avatar { box-shadow: 0 0 0 2px var(--red-bg); }
+.agenda-mais { margin-left: 10px; font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+@media (max-width: 999px) {
+  .agenda { padding: 12px 0 10px; border-left: none; border-right: none; border-radius: 0; margin-left: -16px; margin-right: -16px; }
+  .agenda-head { padding: 0 16px; }
+  .agenda-dias { display: flex; overflow-x: auto; border: none; border-radius: 0; padding: 0 16px; gap: 8px; scrollbar-width: none; }
+  .agenda-dias::-webkit-scrollbar { display: none; }
+  .agenda-dia { flex: 0 0 92px; border: 1px solid var(--border); border-radius: 6px; min-height: 108px; }
+  .agenda-dia:first-child { border-left: 1px solid var(--border); }
+  .agenda-dia.sep, .agenda-dia + .agenda-dia.sep, .agenda-dia.sep + .agenda-dia { border: 1px solid var(--border); }
+  .agenda-dia.late { border-color: var(--red-border); }
+  .agenda-dia.today { border-color: var(--amber-border); }
+}
+
+/* ===== Painéis únicos com divisórias, no lugar de cartões soltos ===== */
+@media (min-width: 700px) {
+  .summary:not(.emp-summary) {
+    gap: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    grid-template-columns: minmax(150px, 1fr) minmax(0, 2.4fr) minmax(170px, 1fr);
+  }
+  .summary:not(.emp-summary) > .summary-card {
+    border: none; border-radius: 0; box-shadow: none; background: none; padding: 14px 18px;
+  }
+  .summary:not(.emp-summary) > .summary-card + .summary-card { border-left: 1px solid var(--border); }
+  .summary-low:hover { box-shadow: none; background: var(--hover); }
+  .summary-low.active { background: var(--red-bg); }
+  .summary-low.has .summary-sub::after { content: ' →'; }
+}
+.stat-grid {
+  gap: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+}
+.stat-grid .stat-card {
+  border: none; border-radius: 0; background: none; box-shadow: none;
+  border-left: 1px solid var(--border); border-top: 1px solid var(--border); margin: 0 0 0 -1px; margin-top: -1px;
+}
+.stat-grid .stat-card.stat-link:hover { background: var(--hover); }
+.stat-label { font-size: 12.5px; }
+.lev-stats { gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.lev-stats .sit-cell { border: none; border-radius: 0; border-left: 1px solid var(--border); margin-left: -1px; border-top: 1px solid var(--border); margin-top: -1px; }
+
+/* ações do item: uma barra de 4 botões iguais (ícone + nome), em vez de botões soltos quebrando linha */
+.acoes-item {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 12px 0 4px; border: 1px solid var(--border-2); border-radius: var(--radius); overflow: hidden;
+}
+.acao {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-height: 58px; padding: 8px 4px;
+  background: var(--surface); border: none; border-left: 1px solid var(--border-2);
+  color: var(--text-soft); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.2; text-align: center;
+}
+.acao:first-child { border-left: none; color: var(--accent-soft); }
+.acao:hover:not(:disabled) { background: var(--accent-bg); color: var(--accent-soft); }
+.acao:disabled { color: var(--text-3); cursor: not-allowed; }
+.acao .icon { color: currentColor; }
+
+/* grade: sem foto, faixa baixa com o ícone e as etiquetas ao lado (não um bloco cinza vazio) */
+.tile-photo.sem-foto {
+  aspect-ratio: auto; height: 64px; justify-content: flex-start; padding: 0 12px; gap: 10px;
+  background: var(--surface-2); border-bottom: 1px solid var(--row-border);
+}
+.tile-photo.sem-foto .icon { width: 26px; height: 26px; flex: none; }
+.tile-photo.sem-foto .tile-badges { position: static; flex: 1; justify-content: flex-end; }
+.tile-photo.sem-foto .tile-badges > * { box-shadow: none; }
+.tile:hover { transform: none; }
+.selecting .tile-photo.sem-foto > .icon { visibility: hidden; }
+
+/* faixa do levantamento: no celular, só "Andamento" + "Mais" */
+.lev-mais { display: none; }
+@media (max-width: 699px) {
+  .lev-bar-actions { display: flex !important; flex-wrap: wrap; gap: 6px; width: 100%; }
+  .lev-bar-actions .lev-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .lev-bar-actions .lev-btn.primary { flex: 1 1 auto; }
+  .lev-mais { display: inline-flex !important; flex: 0 0 auto; padding: 0 18px; }
+  .lev-extra { display: none !important; }
+  .lev-bar.mais-aberto .lev-extra { display: inline-flex !important; flex: 1 1 30%; font-size: 13px; padding: 0 8px; }
+  .lev-bar { gap: 8px; }
+}
+
+/* movimentações: agrupadas por dia, detalhe em fonte normal, tipo sem caixa-alta */
+.move-day {
+  position: sticky; top: 0; z-index: 1;
+  padding: 7px 16px; background: var(--surface-2); border-bottom: 1px solid var(--row-border);
+  font-size: 12px; font-weight: 700; color: var(--text-2); text-transform: capitalize;
+}
+.move-detail { font-family: var(--font); color: var(--text-2); }
+.move-kind { text-transform: none; letter-spacing: 0; font-size: 11px; }
+.move-meta { font-variant-numeric: tabular-nums; }
+@media (max-width: 699px) {
+  .move-row { flex-wrap: wrap; gap: 2px 10px; padding: 10px 14px; }
+  .move-delta { min-width: 38px; }
+  .move-body { flex: 1 1 calc(100% - 60px); line-height: 1.45; }
+  .move-meta { flex-basis: 100%; padding-left: 48px; }
+}
+
+/* títulos de seção em frase normal (sem caixa-alta espaçada) */
+.drawer-section-title, .reg-section-title, .lev-sec-title, .team-title, .opt-title, .pessoa-results-head, .resp-card-k, .lev-cap {
+  text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 700; color: var(--text);
+}
+.resp-card-k, .pessoa-results-head { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.grp-row.head { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.lev-bar-tag, .reg-mode-tag, .sheet-sub-tag { text-transform: none; letter-spacing: 0; font-size: 12px; }
+@media (max-width: 999px) {
+  .so-desk { display: none; }
+  .agenda-dia { min-height: 92px; padding: 8px 10px; }
+  .agenda-dia-n { margin-top: 4px; font-size: 22px; }
+  .agenda-rostos { padding-top: 6px; min-height: 26px; }
+}
+@media (max-width: 699px) { .acao { min-height: 64px; } }

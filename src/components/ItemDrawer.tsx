@@ -328,14 +328,18 @@ export function ItemDrawer({
             </div>
           )}
 
-          <div className="sit-actions">
-            <button className="btn-secondary" onClick={onAlterarSituacao}>Alterar situação</button>
-            <button className="btn-ghost-lg" onClick={onEmprestar} disabled={item.qty < 1} title={item.qty < 1 ? 'Nenhuma unidade em uso para emprestar' : 'Emprestar este item'}>
-              <Icon name="loan" size={16} /> Emprestar
+          <div className="acoes-item" role="group" aria-label="Ações do item">
+            <button type="button" className="acao" onClick={onRegistrar}>
+              <Icon name="plus" size={18} /> <span>Registrar mais</span>
             </button>
-            <button className="btn-ghost-lg" onClick={onRegistrar}>+ Registrar mais</button>
-            <button className="btn-ghost-lg etq-btn" onClick={onEtiqueta} title="Imprimir etiqueta com QR">
-              <Icon name="qr" size={16} /> Etiqueta
+            <button type="button" className="acao" onClick={onAlterarSituacao}>
+              <Icon name="sliders" size={18} /> <span>Alterar situação</span>
+            </button>
+            <button type="button" className="acao" onClick={onEmprestar} disabled={item.qty < 1} title={item.qty < 1 ? 'Nenhuma unidade em uso para emprestar' : 'Emprestar este item'}>
+              <Icon name="loan" size={18} /> <span>Emprestar</span>
+            </button>
+            <button type="button" className="acao etq-btn" onClick={onEtiqueta} title="Imprimir etiqueta com QR">
+              <Icon name="qr" size={18} /> <span>Etiqueta</span>
             </button>
           </div>
 

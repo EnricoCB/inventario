@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Lev } from '../types';
 import { downloads } from '../api';
 import { fmtDayMonth, fmtNum } from '../format';
@@ -19,8 +20,10 @@ interface Props {
 
 /** Faixa do levantamento aberto, no Estoque, abaixo do header. */
 export function LevantamentoBar({ lev, tipos, unidades, onAndamento, onEncerrar, onFolha }: Props) {
+  // no celular, só "Andamento" fica à vista; o resto abre em "Mais"
+  const [mais, setMais] = useState(false);
   return (
-    <div className="lev-bar">
+    <div className={`lev-bar${mais ? ' mais-aberto' : ''}`}>
       <div className="lev-bar-info">
         <span className="lev-bar-tag">
           <span className="lev-dot" />
@@ -34,13 +37,16 @@ export function LevantamentoBar({ lev, tipos, unidades, onAndamento, onEncerrar,
       </div>
       <div className="lev-bar-actions">
         {onAndamento && <button className="lev-btn primary" onClick={onAndamento}>Andamento</button>}
-        <a className="lev-btn" href={downloads.levPlanilha(lev.id)} download>Baixar planilha</a>
+        <button type="button" className="lev-btn lev-mais" aria-expanded={mais} onClick={() => setMais((v) => !v)}>
+          {mais ? 'Menos' : 'Mais'}
+        </button>
+        <a className="lev-btn lev-extra" href={downloads.levPlanilha(lev.id)} download>Baixar planilha</a>
         {onFolha && (
-          <button className="lev-btn" onClick={onFolha} title="Folha para anotar no papel">
+          <button className="lev-btn lev-extra" onClick={onFolha} title="Folha para anotar no papel">
             Folha em branco
           </button>
         )}
-        {onEncerrar && <button className="lev-btn" onClick={onEncerrar}>Encerrar</button>}
+        {onEncerrar && <button className="lev-btn lev-extra" onClick={onEncerrar}>Encerrar</button>}
       </div>
     </div>
   );
