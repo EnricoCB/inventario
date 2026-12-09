@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { Emprestimo, EstadoEmprestimo, Pessoa, TipoPessoa } from '../types';
+import type { Emprestimo, EstadoEmprestimo, PendenciasContagem, Pessoa, TipoPessoa } from '../types';
 import { ESTADO_EMPRESTIMO, TIPO_PESSOA, iniciais, normalizeName, prazoTexto, tipoPessoaLabel } from '../types';
 import { Icon } from './Icons';
 import { usePerm } from '../permissoes';
@@ -27,6 +27,24 @@ export function EstadoPill({ e }: { e: Pick<Emprestimo, 'estado' | 'parcial'> })
       {info.label}
       {e.parcial && <span className="estado-parcial"> · parcial</span>}
     </span>
+  );
+}
+
+/** Selo discreto na busca de pessoas: "1 atrasado" (vermelho), senão "1 em aberto" / "1 ocorrência". */
+export function SeloPendencia({ p }: { p?: PendenciasContagem | null }) {
+  if (!p) return null;
+  const selos: [string, string][] = [];
+  if (p.atrasados) selos.push(['late', `${p.atrasados} ${p.atrasados === 1 ? 'atrasado' : 'atrasados'}`]);
+  else if (p.abertos) selos.push(['open', `${p.abertos} em aberto`]);
+  if (p.ocorrencias) selos.push(['issue', `${p.ocorrencias} ${p.ocorrencias === 1 ? 'ocorrência' : 'ocorrências'}`]);
+  return (
+    <>
+      {selos.map(([tom, t]) => (
+        <span key={tom} className={`selo-pend ${tom}`} title={tom === 'issue' ? 'Perda ou defeito nos últimos 12 meses' : undefined}>
+          {t}
+        </span>
+      ))}
+    </>
   );
 }
 
@@ -181,6 +199,7 @@ export function EmprestimosView({
   onOpen,
   onDevolver,
   onCobrar,
+  onPessoa,
 }: {
   emprestimos: Emprestimo[];
   loaded: boolean;
@@ -189,6 +208,8 @@ export function EmprestimosView({
   onOpen: (id: number) => void;
   onDevolver: (id: number) => void;
   onCobrar: (lista: Emprestimo[]) => void;
+  /** histórico da pessoa (toque no avatar ou, no computador, no nome) */
+  onPessoa: (pessoaId: number) => void;
 }) {
   const perm = usePerm();
   const [aba, setAba] = useState<Aba>('abertos');
@@ -316,9 +337,36 @@ export function EmprestimosView({
           {lista.map((e) => (
             <div key={e.id} className={`emp-row est-${e.estado}`} onClick={() => onOpen(e.id)} role="button" tabIndex={0} onKeyDown={(ev) => ev.key === 'Enter' && onOpen(e.id)}>
               <div className="emp-pessoa">
-                <Avatar nome={e.pessoa.nome} tipo={e.pessoa.tipo} />
+                <button
+                  type="button"
+                  className="emp-avatar-btn"
+                  aria-label={`Histórico de ${e.pessoa.nome}`}
+                  title="Histórico da pessoa"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onPessoa(e.pessoa.id);
+                  }}
+                  onKeyDown={(ev) => ev.stopPropagation()}
+                >
+                  <Avatar nome={e.pessoa.nome} tipo={e.pessoa.tipo} />
+                </button>
                 <div className="emp-pessoa-txt">
-                  <div className="emp-nome">{e.pessoa.nome}</div>
+                  {isMobile ? (
+                    <div className="emp-nome">{e.pessoa.nome}</div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="emp-nome emp-nome-btn"
+                      title="Histórico da pessoa"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onPessoa(e.pessoa.id);
+                      }}
+                      onKeyDown={(ev) => ev.stopPropagation()}
+                    >
+                      {e.pessoa.nome}
+                    </button>
+                  )}
                   <div className="emp-sub">
                     <TipoBadge tipo={e.pessoa.tipo} />
                     {e.pessoa.setor && <span>{e.pessoa.setor}</span>}
@@ -365,9 +413,22 @@ export function EmprestimosView({
 }
 
 /** Cartão da pessoa escolhida (chip removível, como o "Send to" do Lyft). */
-export function PessoaChip({ p, onRemove }: { p: Partial<Pessoa> & { nome: string; tipo: string }; onRemove?: () => void }) {
+export function PessoaChip({
+  p,
+  onRemove,
+  onAbrir,
+}: {
+  p: Partial<Pessoa> & { nome: string; tipo: string };
+  onRemove?: () => void;
+  /** tocar no cartão abre o histórico da pessoa */
+  onAbrir?: () => void;
+}) {
+  const Tag = onAbrir ? 'button' : 'div';
   return (
-    <div className="pessoa-chip">
+    <Tag
+      className={`pessoa-chip${onAbrir ? ' clicavel' : ''}`}
+      {...(onAbrir ? { type: 'button' as const, onClick: onAbrir, title: 'Ver o histórico da pessoa' } : {})}
+    >
       <Avatar nome={p.nome} tipo={p.tipo} size="lg" />
       <div className="pessoa-chip-txt">
         <div className="pessoa-chip-nome">
@@ -384,6 +445,12 @@ export function PessoaChip({ p, onRemove }: { p: Partial<Pessoa> & { nome: strin
           <Icon name="x" size={16} />
         </button>
       )}
-    </div>
+      {onAbrir && (
+        <span className="pessoa-chip-hist">
+          <Icon name="history" size={15} /> <span>Histórico</span>
+          <Icon name="chevron" size={14} />
+        </span>
+      )}
+    </Tag>
   );
 }

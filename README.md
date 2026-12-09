@@ -223,8 +223,8 @@ ser mudado depois em **Membros da equipe**. O perfil vale na hora, também em qu
 
 | Perfil | Pode |
 |---|---|
-| **Administrador** | Tudo: criar membros, mudar perfil, redefinir senha, desativar/reativar, Active Directory, nome do setor, backup e toda a operação |
-| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo e backup manual |
+| **Administrador** | Tudo: criar membros, mudar perfil, redefinir senha, desativar/reativar, Active Directory, nome do setor, regras de empréstimo (e liberar empréstimo para quem tem atraso, na regra "bloquear"), backup e toda a operação |
+| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, juntar cadastros duplicados de pessoas e backup manual |
 | **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar, devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
 | **Só consulta** | Ver estoque, empréstimos, relatórios e histórico, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
 
@@ -342,6 +342,39 @@ por tombo): as quantidades somam. Estados: **Em dia**, **Vence hoje**, **Atrasad
   Estudante sem e-mail com professor(a) responsável: o botão vira **E-mail ao(à) professor(a)**.
   A cobrança e as anotações ficam no histórico do empréstimo.
 - A planilha ganha a aba **Empréstimos** e a coluna **Emprestado** no Resumo e no Inventário.
+
+### Quem deve algo: aviso ao emprestar e histórico da pessoa
+
+- **Na busca de pessoas**, quem tem pendência ganha um selo: **1 atrasado** (vermelho), **1 em aberto**
+  ou **1 ocorrência** (perda ou defeito nos últimos 12 meses).
+- **Ao escolher a pessoa**, logo abaixo do cartão dela aparece o que está pendente: em vermelho o que
+  está **atrasado** ("Deve 1 Notebook Lenovo ThinkPad E14 (tombo 5110) — venceu há 3 dias"), em
+  neutro o que ela **já está levando** no prazo ("Já está com 1 Mouse USB até 12/12") e em âmbar as
+  **perdas e defeitos** do último ano. **Ver** abre aquele empréstimo (dá para registrar a devolução
+  ali mesmo e voltar); **Histórico** abre tudo da pessoa.
+- **Com atraso**, o botão vira **Emprestar mesmo assim**: quem empresta decide, pode escrever um motivo,
+  e isso fica no histórico do novo empréstimo ("Emprestado com atraso pendente"). Perdas e empréstimos
+  no prazo só avisam.
+- **Regras de empréstimo** (botão **Regras** na tela de Empréstimos ou menu do usuário, só
+  administrador): **Avisar** (padrão, como acima) ou **Bloquear** — quem tem atraso só leva outro
+  depois de devolver ou com a liberação de um **administrador**, que escreve o motivo. Para os
+  demais, o botão fica travado ("Bloqueado: tem atraso") com a explicação.
+- **Histórico da pessoa:** toque no cartão dela no detalhe do empréstimo, no avatar na lista (no
+  computador, também no nome) ou em **Histórico** na faixa. Mostra quantos empréstimos, em aberto,
+  atrasos já tidos e perdas, as pendências, todos os empréstimos (toque para abrir) e, para estudante,
+  o(a) professor(a) responsável dos últimos empréstimos. Botões **Novo empréstimo** (já com a pessoa)
+  e **Repetir último** (os mesmos itens do último empréstimo, quando ele já voltou e há unidade
+  disponível; também aparece no Novo empréstimo ao escolher a pessoa).
+- **Sem pessoa duplicada:** quem já está cadastrado é reaproveitado: pelo **login** do AD, pela
+  **matrícula** (ignora pontos, traços e zeros à esquerda), pelo **e-mail** ou pelo **nome + tipo +
+  turma/setor** (ignora maiúsculas, acentos e espaços). Matrícula e e-mail só valem com o mesmo
+  primeiro nome, para um número digitado errado não juntar duas pessoas. Ao cadastrar à mão, o app
+  mostra **"Já cadastrado — usar este"** com os parecidos enquanto você digita.
+- **Juntar cadastros** (técnico e administrador): cadastros em dobro de antes desta versão aparecem
+  no histórico como "Pode ser a mesma pessoa". **Juntar com…** passa todos os empréstimos de um
+  cadastro para o outro (o que fica completa o que tiver em branco), registra no histórico de cada
+  empréstimo e apaga o cadastro que sobrou. O que foi gravado em cada empréstimo (nome, turma e e-mail
+  na data) não muda. Duas contas diferentes do AD não se juntam.
 
 ### Configurar o Active Directory
 

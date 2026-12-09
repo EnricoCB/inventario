@@ -21,6 +21,9 @@ export type Acao =
   | 'emprestimo.anotar'
   | 'emprestimo.responsavel'
   | 'emprestimo.cancelar'
+  | 'emprestimo.liberarPendencia'
+  | 'emprestimo.regras'
+  | 'pessoas.juntar'
   | 'backup.ver'
   | 'backup.fazer'
   | 'membros.gerenciar'
@@ -535,6 +538,89 @@ export interface Pessoa {
   telefone: string;
   cargo?: string;
   fonte: 'ad' | 'manual';
+  /** só na busca: o que a pessoa já cadastrada tem pendente (selo "1 atrasado"); null = ainda não usada aqui */
+  pendencias?: PendenciasContagem | null;
+}
+
+/** Contagem por pessoa: empréstimos atrasados, em aberto no prazo e com perda/defeito nos últimos 12 meses. */
+export interface PendenciasContagem {
+  atrasados: number;
+  abertos: number;
+  ocorrencias: number;
+}
+
+/** Empréstimo em aberto da pessoa, só com o que ainda está com ela. */
+export interface PendEmprestimo {
+  id: number;
+  saiuEm: number;
+  prazo: number;
+  estado: EstadoEmprestimo;
+  diasAtraso: number;
+  diasRestantes: number;
+  itens: { itemId: number; item: string; unidade: string; qtd: number; tombos: string }[];
+}
+
+/** Perda ou defeito numa devolução (últimos 12 meses). */
+export interface Ocorrencia {
+  emprestimoId: number;
+  itemId: number;
+  item: string;
+  unidade: string;
+  tombos: string;
+  tipo: 'perda' | 'defeito';
+  qtd: number;
+  /** quando voltou (ou deveria ter voltado) */
+  em: number;
+}
+
+export type ModoPendencia = 'avisar' | 'bloquear';
+
+/** Cadastro que pode ser a mesma pessoa (cadastro à mão em digitação ou "Juntar com…"). */
+export interface PessoaParecida extends Pessoa {
+  id: number;
+  /** "mesma matrícula", "mesmo nome"… */
+  motivo: string;
+  /** o servidor usaria este cadastro sozinho ao salvar */
+  automatica?: boolean;
+  /** empréstimos (sem os cancelados) */
+  total: number;
+}
+
+/** GET /pessoas/:id/historico */
+export interface HistoricoPessoa {
+  pessoa: Pessoa & { id: number; atualizadoEm: number };
+  resumo: {
+    total: number;
+    emAberto: number;
+    atrasados: number;
+    /** atrasados agora + devolvidos depois do prazo */
+    atrasos: number;
+    /** unidades perdidas / devolvidas com defeito (todo o histórico) */
+    perdas: number;
+    defeitos: number;
+    ultimoEm: number | null;
+  };
+  pendencias: { atrasados: PendEmprestimo[]; abertos: PendEmprestimo[]; ocorrencias: Ocorrencia[] };
+  /** mais novos primeiro (com os cancelados) */
+  emprestimos: Emprestimo[];
+  /** professores responsáveis dos últimos empréstimos (estudante) */
+  responsaveis: (Responsavel & { vezes: number; ultimoEm: number })[];
+  possiveisDuplicados: PessoaParecida[];
+  regra: { modo: ModoPendencia; podeLiberar: boolean };
+}
+
+/** 409 'pessoa_com_pendencia' (ou 403 'pendencia_bloqueada') do POST /emprestimos */
+export interface PendenciaRecusa {
+  pessoa: Pessoa & { id: number };
+  atrasados: PendEmprestimo[];
+  modo: ModoPendencia;
+  podeLiberar: boolean;
+}
+
+export interface RegrasEmprestimo {
+  modo: ModoPendencia;
+  alteradoPor: string;
+  alteradoEm: number | null;
 }
 
 export type EstadoEmprestimo = 'em_dia' | 'vence_hoje' | 'atrasado' | 'devolvido' | 'devolvido_ocorrencia' | 'cancelado';
@@ -564,7 +650,7 @@ export interface EmprestimoLinha {
 
 export interface EmprestimoEvento {
   id: number;
-  tipo: 'saida' | 'devolucao' | 'renovacao' | 'cancelamento' | 'nota' | 'cobranca' | 'responsavel';
+  tipo: 'saida' | 'devolucao' | 'renovacao' | 'cancelamento' | 'nota' | 'cobranca' | 'responsavel' | 'pendencia' | 'pessoa';
   detalhe: string;
   who: string;
   ts: number;

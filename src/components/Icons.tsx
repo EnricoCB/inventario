@@ -208,6 +208,26 @@ const PATHS = {
       <path d="m6 6 12 12" />
     </>
   ),
+  history: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5" />
+      <path d="M3.5 3.5v5h5M12 7.5V12l3 2" />
+    </>
+  ),
+  repeat: (
+    <>
+      <path d="m17 3 3 3-3 3M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20" />
+      <path d="m7 21-3-3 3-3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4" />
+    </>
+  ),
+  merge: (
+    <>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="6" cy="19" r="2" />
+      <circle cx="18" cy="12" r="2" />
+      <path d="M6 7v10M6 8.5c0 2.5 2.5 3.5 6 3.5h4" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

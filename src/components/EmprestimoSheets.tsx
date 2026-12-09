@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AdConfig, Emprestimo, EmprestimoEvento, Item, Pessoa, TipoPessoa } from '../types';
+import type { AdConfig, Emprestimo, EmprestimoEvento, HistoricoPessoa, Item, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
 import { ESTADO_EMPRESTIMO, TIPO_PESSOA, normalizeName, patrimonioLines, prazoTexto, tipoPessoaLabel } from '../types';
 import { api, ApiError, type NovoEmprestimo } from '../api';
 import { Sheet } from './Sheet';
 import { Stepper, toCount } from './fields';
 import { Icon, categoryIcon } from './Icons';
-import { Avatar, EstadoPill, PessoaChip, TipoBadge } from './Emprestimos';
+import { Avatar, EstadoPill, PessoaChip, SeloPendencia, TipoBadge } from './Emprestimos';
+import { ParecidasBox, PendenciasFaixa, RegraPendencia, itensDoEmprestimo, repetirPossivel } from './Pessoas';
 import { ItemThumb } from './EstoqueView';
 import { LogoMark } from './Logo';
 import { SemPermissao, usePerm } from '../permissoes';
@@ -272,20 +273,40 @@ export function juntarLinhas(linhas: Linha[]): { itemId: number; qtd: number; to
 export function NovoEmprestimoSheet({
   items,
   initialItemId,
+  initialPessoa,
+  initialLinhas,
+  versao,
   onSubmit,
   onAdConfig,
   onAuthError,
+  onVerEmprestimo,
+  onVerPessoa,
   onClose,
 }: {
   items: Item[];
   initialItemId?: number;
+  /** "Novo empréstimo para esta pessoa" (histórico da pessoa) */
+  initialPessoa?: Partial<Pessoa>;
+  /** "Repetir último empréstimo": os mesmos itens */
+  initialLinhas?: { itemId: number; qtd: number }[];
+  /** muda a cada alteração de empréstimo (ex.: devolução feita pelo "Ver"): relê as pendências */
+  versao: number;
+  /** pode lançar ApiError 'pessoa_com_pendencia' / 'pendencia_bloqueada' / 'justificativa_obrigatoria' */
   onSubmit: (data: NovoEmprestimo) => Promise<boolean>;
   onAdConfig: () => void;
   onAuthError: (err: unknown) => void;
+  onVerEmprestimo: (id: number) => void;
+  onVerPessoa: (id: number) => void;
   onClose: () => void;
 }) {
   const podeAd = usePerm().pode('ad.configurar');
-  const [pessoa, setPessoa] = useState<Partial<Pessoa> | null>(null);
+  const [pessoa, setPessoaState] = useState<Partial<Pessoa> | null>(initialPessoa ?? null);
+  /** histórico de quem vai levar (pendências, último empréstimo, regra) */
+  const [hist, setHist] = useState<HistoricoPessoa | null>(null);
+  /** 409/403 do servidor: a pessoa tem atraso (cadastro à mão que o servidor reconheceu, atraso novo…) */
+  const [recusa, setRecusa] = useState<PendenciaRecusa | null>(null);
+  const [justificativa, setJustificativa] = useState('');
+  const [repetirAviso, setRepetirAviso] = useState('');
   const [busca, setBusca] = useState('');
   const [resultados, setResultados] = useState<Pessoa[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -293,7 +314,9 @@ export function NovoEmprestimoSheet({
   const [buscando, setBuscando] = useState(false);
   const [manual, setManual] = useState<null | { nome: string; tipo: TipoPessoa; setor: string; matricula: string; email: string; telefone: string }>(null);
   const [linhas, setLinhas] = useState<Linha[]>(() =>
-    initialItemId ? [{ itemId: initialItemId, qtd: '1', tombos: [], tombosLivre: '' }] : []
+    initialItemId
+      ? [{ itemId: initialItemId, qtd: '1', tombos: [], tombosLivre: '' }]
+      : (initialLinhas ?? []).map((l) => ({ itemId: l.itemId, qtd: String(l.qtd), tombos: [], tombosLivre: '' }))
   );
   const [responsavel, setResponsavel] = useState<Partial<Pessoa> | null>(null);
   const [itemBusca, setItemBusca] = useState('');
@@ -307,6 +330,61 @@ export function NovoEmprestimoSheet({
   useEffect(() => {
     buscaRef.current?.focus();
   }, []);
+
+  const setPessoa = (p: Partial<Pessoa> | null) => {
+    setPessoaState(p);
+    setHist(null);
+    setRecusa(null);
+    setJustificativa('');
+    setRepetirAviso('');
+    setErro('');
+  };
+  // mudou o cadastro à mão: a recusa anterior era de outra pessoa
+  useEffect(() => {
+    setRecusa(null);
+  }, [manual]);
+
+  // pendências e histórico de quem vai levar (já cadastrada aqui, ou reconhecida pelo servidor no 409)
+  const pessoaId = pessoa?.id ?? recusa?.pessoa.id ?? null;
+  useEffect(() => {
+    if (!pessoaId) {
+      setHist(null);
+      return;
+    }
+    let vivo = true;
+    api
+      .historicoPessoa(pessoaId)
+      .then((h) => vivo && setHist(h))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) onAuthError(err);
+      });
+    return () => {
+      vivo = false;
+    };
+    // relê também a cada recusa: o histórico carregado antes pode não ter o atraso que o servidor viu
+  }, [pessoaId, versao, recusa, onAuthError]);
+  // o servidor recusou (409) com o usuário lá embaixo, no botão: traz a faixa à vista
+  const faixaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!recusa || !hist) return;
+    const suave = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    faixaRef.current?.scrollIntoView({ block: 'center', behavior: suave ? 'smooth' : 'auto' });
+  }, [recusa, hist]);
+  const atrasados = hist?.pendencias.atrasados ?? recusa?.atrasados ?? [];
+  const regra = hist?.regra ?? (recusa ? { modo: recusa.modo, podeLiberar: recusa.podeLiberar } : null);
+  const temAtraso = atrasados.length > 0;
+  const bloqueado = temAtraso && regra?.modo === 'bloquear' && !regra.podeLiberar;
+  const liberar = temAtraso && regra?.modo === 'bloquear' && !!regra.podeLiberar;
+  const repetir = repetirPossivel(hist, items);
+  const repetirUltimo = () => {
+    if (!repetir) return;
+    const { ultimo, linhas: ls, faltam } = repetir;
+    setLinhas(ls.map((l) => ({ itemId: l.itemId, qtd: String(l.qtd), tombos: [], tombosLivre: '' })));
+    setRepetirAviso(faltam.length ? `Sem unidade disponível agora: ${faltam.join(', ')}.` : '');
+    if (ultimo.responsavel && !responsavel && (pessoa?.tipo ?? manual?.tipo) === 'estudante') {
+      setResponsavel({ ...ultimo.responsavel, tipo: 'professor', fonte: ultimo.responsavel.login ? 'ad' : 'manual' });
+    }
+  };
 
   // busca de pessoas (AD + já usadas), com atraso para não consultar o AD a cada letra
   useEffect(() => {
@@ -368,6 +446,8 @@ export function NovoEmprestimoSheet({
       const it = itemOf(l.itemId);
       if (it && l.qtd > it.qty) return setErro(`${it.name}: só há ${it.qty} ${it.unit} em condições de uso.`);
     }
+    if (bloqueado) return setErro('Bloqueado pela regra do setor: esta pessoa tem empréstimo atrasado.');
+    if (liberar && !justificativa.trim()) return setErro('Escreva o motivo da liberação.');
     setBusy(true);
     try {
       const ok = await onSubmit({
@@ -376,12 +456,34 @@ export function NovoEmprestimoSheet({
         itens,
         prazo,
         finalidade: finalidade.trim(),
+        ...(temAtraso ? { confirmarPendencia: true, justificativa: justificativa.trim() } : {}),
       });
       if (!ok) setBusy(false);
-    } catch {
+    } catch (err) {
       setBusy(false);
+      if (err instanceof ApiError && (err.code === 'pessoa_com_pendencia' || err.code === 'pendencia_bloqueada') && err.data) {
+        // até o histórico ser relido, valem os atrasados que o servidor mandou
+        setHist(null);
+        setRecusa(err.data as unknown as PendenciaRecusa);
+        setErro(
+          err.code === 'pendencia_bloqueada'
+            ? err.message
+            : `${err.message.split(':')[0]}. Confira acima e, se for o caso, confirme no botão.`
+        );
+      } else if (err instanceof ApiError) {
+        setErro(err.message);
+      }
     }
   };
+  const rotulo = busy
+    ? 'Registrando…'
+    : !temAtraso
+      ? 'Emprestar'
+      : bloqueado
+        ? 'Bloqueado: tem atraso'
+        : liberar
+          ? 'Liberar e emprestar'
+          : 'Emprestar mesmo assim';
 
   return (
     <Sheet
@@ -394,8 +496,9 @@ export function NovoEmprestimoSheet({
         <>
           <button type="button" className="btn-cancel" onClick={onClose}>Cancelar</button>
           <div className="sheet-foot-spacer" />
-          <button type="button" className="btn-save" disabled={busy} onClick={salvar}>
-            {busy ? 'Registrando…' : 'Emprestar'}
+          <button type="button" className={`btn-save${temAtraso ? ' warn' : ''}`} disabled={busy || bloqueado} onClick={salvar}>
+            {temAtraso && !busy && <Icon name={bloqueado ? 'lock' : 'alert'} size={16} />}
+            {rotulo}
           </button>
         </>
       }
@@ -425,6 +528,14 @@ export function NovoEmprestimoSheet({
               <input className="field-input" type="email" value={manual.email} onChange={(e) => setManual({ ...manual, email: e.target.value })} placeholder="E-mail" maxLength={160} />
               <input className="field-input" type="tel" value={manual.telefone} onChange={(e) => setManual({ ...manual, telefone: e.target.value })} placeholder="Telefone" maxLength={40} />
             </div>
+            <ParecidasBox
+              dados={{ nome: manual.nome, tipo: manual.tipo, setor: manual.setor, matricula: manual.matricula, email: manual.email }}
+              onUsar={(p) => {
+                setManual(null);
+                setPessoa(p);
+              }}
+              onAuthError={onAuthError}
+            />
           </div>
         ) : (
           <div className="pessoa-busca">
@@ -469,6 +580,7 @@ export function NovoEmprestimoSheet({
                     <span className="pessoa-row-txt">
                       <span className="pessoa-row-nome">
                         {p.nome} {p.fonte === 'ad' && <span className="ad-tag">AD</span>}
+                        <SeloPendencia p={p.pendencias} />
                       </span>
                       <span className="pessoa-row-sub">{[p.setor, p.login, p.email].filter(Boolean).join(' · ')}</span>
                     </span>
@@ -485,11 +597,45 @@ export function NovoEmprestimoSheet({
             </button>
           </div>
         )}
+        <div ref={faixaRef} className="pend-bloco">
+          {hist && (pessoa || recusa) && (
+            <PendenciasFaixa hist={hist} onVerEmprestimo={onVerEmprestimo} onVerHistorico={() => onVerPessoa(hist.pessoa.id)} />
+          )}
+          {temAtraso && regra && (
+            <RegraPendencia modo={regra.modo} podeLiberar={regra.podeLiberar} justificativa={justificativa} onJustificativa={setJustificativa} />
+          )}
+        </div>
+        {repetir && linhas.length === 0 && (pessoa || recusa) && (
+          <button type="button" className="repetir-btn" onClick={repetirUltimo}>
+            <Icon name="repeat" size={16} />
+            <span className="repetir-txt">
+              <b>Repetir último empréstimo</b>
+              <span>{itensDoEmprestimo(repetir.ultimo)}</span>
+            </span>
+          </button>
+        )}
         {(pessoa?.tipo ?? manual?.tipo) === 'estudante' && (pessoa || manual?.nome.trim()) && (
           <div className="resp-bloco">
             <div className="resp-titulo">
               Professor(a) responsável <span className="opcional">opcional</span>
             </div>
+            {!responsavel && hist?.responsaveis[0] && (
+              <div className="resp-sugestao">
+                <span>
+                  Nos últimos empréstimos: <b>{hist.responsaveis[0].nome}</b>
+                </span>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    const r = hist.responsaveis[0];
+                    setResponsavel({ id: r.id, nome: r.nome, email: r.email, setor: r.setor, login: r.login, tipo: 'professor', fonte: r.login ? 'ad' : 'manual' });
+                  }}
+                >
+                  Usar
+                </button>
+              </div>
+            )}
             <ResponsavelPicker value={responsavel} onChange={setResponsavel} onAuthError={onAuthError} />
           </div>
         )}
@@ -587,6 +733,7 @@ export function NovoEmprestimoSheet({
           {itemBusca.trim() && sugestoesItens.length === 0 && (
             <div className="field-hint">Nenhum item disponível com "{itemBusca.trim()}" (só aparecem itens com unidades em uso).</div>
           )}
+          {repetirAviso && <div className="field-hint warn" role="note">{repetirAviso}</div>}
         </div>
       </section>
 
@@ -617,6 +764,8 @@ const EVENTO: Record<EmprestimoEvento['tipo'], { label: string; icon: Parameters
   nota: { label: 'Anotação', icon: 'note' },
   cobranca: { label: 'Cobrança enviada', icon: 'mail' },
   responsavel: { label: 'Professor(a) responsável', icon: 'user' },
+  pendencia: { label: 'Emprestado com atraso pendente', icon: 'alert' },
+  pessoa: { label: 'Cadastro da pessoa', icon: 'merge' },
 };
 
 export function EmprestimoDetalhe({
@@ -629,9 +778,12 @@ export function EmprestimoDetalhe({
   onNota,
   onResponsavel,
   onAbrirItem,
+  onPessoa,
   onClose,
 }: {
   emp: Emprestimo;
+  /** histórico da pessoa (tocar no cartão dela) */
+  onPessoa: () => void;
   onResponsavel: () => void;
   onDevolver: () => void;
   onRenovar: () => void;
@@ -686,7 +838,7 @@ export function EmprestimoDetalhe({
         </div>
       </div>
 
-      <PessoaChip p={{ ...p, fonte: p.login ? 'ad' : 'manual' }} />
+      <PessoaChip p={{ ...p, fonte: p.login ? 'ad' : 'manual' }} onAbrir={onPessoa} />
       <div className="pessoa-acoes">
         {/* sem e-mail do(a) estudante, a cobrança vai para o(a) professor(a) responsável */}
         {podeAnotar && (p.email || emp.responsavel?.email) && (

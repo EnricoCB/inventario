@@ -22,6 +22,7 @@ import { BulkBar } from './components/BulkBar';
 import { ScanSheet } from './components/ScanSheet';
 import { EtiquetasPrint, EtiquetasSheet, type EtiquetasJob } from './components/Etiquetas';
 import { EmprestimosView } from './components/Emprestimos';
+import { PessoaSheet, RegrasEmprestimoSheet } from './components/Pessoas';
 import {
   AdConfigSheet,
   DevolverSheet,
@@ -177,7 +178,13 @@ export default function App() {
   const [emprestimos, setEmprestimos] = useState<Emprestimo[]>([]);
   const [empLoaded, setEmpLoaded] = useState(false);
   const [empOpen, setEmpOpen] = useState<Emprestimo | null>(null);
-  const [novoEmp, setNovoEmp] = useState<{ itemId?: number } | null>(null);
+  /** itemId: emprestar a partir do item; pessoa/linhas: "Novo empréstimo para esta pessoa" / "Repetir último" */
+  const [novoEmp, setNovoEmp] = useState<{ itemId?: number; pessoa?: Partial<Pessoa>; linhas?: { itemId: number; qtd: number }[] } | null>(null);
+  /** histórico da pessoa aberto (PessoaSheet) */
+  const [pessoaAberta, setPessoaAberta] = useState<number | null>(null);
+  /** sobe a cada mudança em empréstimo: o Novo empréstimo e o histórico da pessoa releem as pendências */
+  const [empVer, setEmpVer] = useState(0);
+  const [regrasOpen, setRegrasOpen] = useState(false);
   const [devolverEmp, setDevolverEmp] = useState<Emprestimo | null>(null);
   const [renovarEmp, setRenovarEmp] = useState<Emprestimo | null>(null);
   const [respEmp, setRespEmp] = useState<Emprestimo | null>(null);
@@ -741,6 +748,7 @@ export default function App() {
     (emp: Emprestimo) => {
       setEmprestimos((prev) => (prev.some((x) => x.id === emp.id) ? prev.map((x) => (x.id === emp.id ? emp : x)) : [emp, ...prev]));
       setEmpOpen((cur) => (cur && cur.id === emp.id ? emp : cur));
+      setEmpVer((v) => v + 1);
       epoch.current += 1;
       reloadLight().catch(quietError);
       refreshMoves();
@@ -772,11 +780,26 @@ export default function App() {
         return true;
       } catch (err) {
         if (err instanceof ApiError && err.code === 'sem_saldo' && err.data?.item) upsertItem(err.data.item as Item);
+        // pendência (atraso) e motivo da liberação: o próprio sheet mostra e pede a confirmação
+        if (err instanceof ApiError && ['pessoa_com_pendencia', 'pendencia_bloqueada', 'justificativa_obrigatoria'].includes(err.code ?? '')) throw err;
         handleApiError(err);
         return false;
       }
     },
     [run, aposEmprestimo, toast, handleApiError, upsertItem]
+  );
+
+  /** Abre o detalhe do empréstimo (da lista na hora; o histórico de eventos chega em seguida). */
+  const abrirEmprestimo = useCallback(
+    (id: number) => {
+      const e = emprestimos.find((x) => x.id === id);
+      if (e) setEmpOpen(e);
+      api
+        .emprestimo(id)
+        .then((d) => setEmpOpen((cur) => (!cur || cur.id === id ? d : cur)))
+        .catch(handleApiError);
+    },
+    [emprestimos, handleApiError]
   );
 
   const devolverEmprestimo = useCallback(
@@ -1193,6 +1216,8 @@ export default function App() {
     setUserModal(null);
     setDrawerId(null);
     setLevs([]);
+    setPessoaAberta(null);
+    setRegrasOpen(false);
   }, [podeFecharDrawer]);
 
   // ---- derivados ----
@@ -1329,6 +1354,7 @@ export default function App() {
           atrasados={emprestimos.filter((e) => e.estado === 'atrasado').length}
           onNovoEmprestimo={() => openNovoEmp()}
           onAd={() => setAdOpen(true)}
+          onRegras={() => setRegrasOpen(true)}
           user={user}
           orgName={orgName}
           onMembros={() => setUserModal('membros')}
@@ -1491,6 +1517,11 @@ export default function App() {
                 sub="Equipamentos com estudantes, professores e funcionários"
                 className="ph-estoque"
               >
+                {perm.pode('emprestimo.regras') && (
+                  <button className="btn-secondary page-btn" onClick={() => setRegrasOpen(true)} title="Regras de empréstimo (quem tem atraso)">
+                    <Icon name="shield" /> <span>Regras</span>
+                  </button>
+                )}
                 {perm.pode('ad.configurar') && (
                   <button className="btn-secondary page-btn" onClick={() => setAdOpen(true)}>
                     <Icon name="settings" /> <span>Active Directory</span>
@@ -1512,6 +1543,7 @@ export default function App() {
                   if (e) setEmpOpen(e);
                   api.emprestimo(id).then((d) => setEmpOpen((cur) => (cur && cur.id === id ? d : cur))).catch(quietError);
                 }}
+                onPessoa={setPessoaAberta}
                 onDevolver={(id) => {
                   const e = emprestimos.find((x) => x.id === id);
                   if (e && permite('emprestimo.devolver')) setDevolverEmp(e);
@@ -1611,9 +1643,14 @@ export default function App() {
             <NovoEmprestimoSheet
               items={items}
               initialItemId={novoEmp.itemId}
+              initialPessoa={novoEmp.pessoa}
+              initialLinhas={novoEmp.linhas}
+              versao={empVer}
               onSubmit={criarEmprestimo}
               onAdConfig={() => setAdOpen(true)}
               onAuthError={handleApiError}
+              onVerEmprestimo={abrirEmprestimo}
+              onVerPessoa={setPessoaAberta}
               onClose={() => setNovoEmp(null)}
             />
           )}
@@ -1636,7 +1673,39 @@ export default function App() {
                   setView('estoque');
                 }
               }}
+              onPessoa={() => setPessoaAberta(empOpen.pessoa.id)}
               onClose={() => setEmpOpen(null)}
+            />
+          )}
+        </Exit>
+        <Exit show={pessoaAberta != null}>
+          {pessoaAberta != null && (
+            <PessoaSheet
+              pessoaId={pessoaAberta}
+              versao={empVer}
+              items={items}
+              podeNovo={!novoEmp}
+              onClose={() => setPessoaAberta(null)}
+              onAbrirEmprestimo={(id) => {
+                // o detalhe vem por cima (fecha o histórico, que pode estar sobre o próprio detalhe)
+                setPessoaAberta(null);
+                abrirEmprestimo(id);
+              }}
+              onNovo={(pessoa, linhas) => {
+                if (!permite('emprestimo.criar')) return;
+                setPessoaAberta(null);
+                setEmpOpen(null);
+                setNovoEmp({ pessoa, linhas });
+              }}
+              onJuntado={(destinoId, msg) => {
+                setPessoaAberta(destinoId);
+                setEmpVer((v) => v + 1);
+                toast(msg, 4200);
+                reloadLight().catch(quietError);
+                // o detalhe aberto embaixo ganhou o evento "Cadastro da pessoa"
+                if (empOpen) api.emprestimo(empOpen.id).then((d) => setEmpOpen((c) => (c && c.id === d.id ? d : c))).catch(quietError);
+              }}
+              onAuthError={handleApiError}
             />
           )}
         </Exit>
@@ -1667,6 +1736,19 @@ export default function App() {
           )}
         </Exit>
         <Exit show={adOpen}>{adOpen && <AdConfigSheet onClose={() => setAdOpen(false)} onAuthError={handleApiError} />}</Exit>
+        <Exit show={regrasOpen}>
+          {regrasOpen && (
+            <RegrasEmprestimoSheet
+              onClose={() => setRegrasOpen(false)}
+              onSalvo={(r) => {
+                setRegrasOpen(false);
+                setEmpVer((v) => v + 1);
+                toast(r.modo === 'bloquear' ? 'Regra: bloquear quem tem empréstimo atrasado' : 'Regra: avisar quando a pessoa tem atraso', 3600);
+              }}
+              onAuthError={handleApiError}
+            />
+          )}
+        </Exit>
 
         <Exit show={!!(scanOpen)}>
         {scanOpen && <ScanSheet onResult={handleCode} onClose={() => setScanOpen(false)} />}

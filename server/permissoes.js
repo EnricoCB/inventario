@@ -6,12 +6,13 @@
 export const PERFIS = {
   admin: {
     label: 'Administrador',
-    descricao: 'Tudo o que o técnico faz e mais: membros da equipe e perfis, Active Directory, nome do setor.',
+    descricao:
+      'Tudo o que o técnico faz e mais: membros da equipe e perfis, Active Directory, nome do setor, regras de empréstimo.',
   },
   tecnico: {
     label: 'Técnico',
     descricao:
-      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar) e backup manual.',
+      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), juntar cadastros duplicados e backup manual.',
   },
   bolsista: {
     label: 'Bolsista/estagiário',
@@ -56,6 +57,11 @@ export const PERMISSOES = {
   'emprestimo.anotar': { perfis: OPER, frase: 'anotar ou registrar cobrança em empréstimos' },
   'emprestimo.responsavel': { perfis: OPER, frase: 'vincular professor(a) responsável' },
   'emprestimo.cancelar': { perfis: TEC, frase: 'cancelar empréstimos' },
+  /** regra "bloquear": emprestar para quem tem empréstimo atrasado (com motivo) */
+  'emprestimo.liberarPendencia': { perfis: ADM, frase: 'liberar empréstimo para quem tem empréstimo atrasado' },
+  'emprestimo.regras': { perfis: ADM, frase: 'mudar as regras de empréstimo' },
+  /** juntar dois cadastros da mesma pessoa (os empréstimos passam para um só) */
+  'pessoas.juntar': { perfis: TEC, frase: 'juntar cadastros de pessoas' },
   // administração
   'backup.ver': { perfis: TEC, frase: 'ver a situação do backup' },
   'backup.fazer': { perfis: TEC, frase: 'fazer backup' },

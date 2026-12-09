@@ -1,4 +1,4 @@
-import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, HistoricoPessoa, Item, Lev, LevAtual, Andamento, Member, ModoPendencia, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, PessoaParecida, RegrasEmprestimo, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -106,6 +106,10 @@ export interface NovoEmprestimo {
   /** data de devolução (qualquer hora do dia; o servidor usa o fim do dia) */
   prazo: number;
   finalidade: string;
+  /** a pessoa tem empréstimo atrasado e quem empresta confirmou ("Emprestar mesmo assim") */
+  confirmarPendencia?: boolean;
+  /** motivo (obrigatório para o administrador liberar com a regra "bloquear") */
+  justificativa?: string;
 }
 
 export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
@@ -226,6 +230,17 @@ export const api = {
     request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(
       `/pessoas?q=${encodeURIComponent(q)}${tipo ? `&tipo=${tipo}` : ''}`
     ),
+  /** cadastros parecidos com o que está sendo digitado (o servidor reaproveita a `automatica` ao salvar) */
+  pessoasParecidas: (d: { nome: string; tipo: TipoPessoa; setor: string; matricula: string; email: string }) =>
+    request<{ automatica: (Pessoa & { id: number; motivo: string }) | null; parecidas: PessoaParecida[] }>(
+      `/pessoas/parecidas${qs({ ...d })}`
+    ),
+  historicoPessoa: (id: number) => request<HistoricoPessoa>(`/pessoas/${id}/historico`),
+  /** os empréstimos de `id` passam para `destinoId`; o cadastro `id` deixa de existir */
+  juntarPessoas: (id: number, destinoId: number) =>
+    post<{ movidos: number; comoResponsavel: number; historico: HistoricoPessoa }>(`/pessoas/${id}/juntar`, { destinoId }),
+  regrasEmprestimo: () => request<RegrasEmprestimo>('/emprestimos/regras'),
+  salvarRegrasEmprestimo: (modo: ModoPendencia) => put<RegrasEmprestimo>('/emprestimos/regras', { modo }),
   adConfig: () => request<AdConfig>('/ad/config'),
   salvarAdConfig: (data: Partial<AdConfig> & { senha?: string }) => put<AdConfig>('/ad/config', data),
   testarAd: (amostra: string) => post<{ ok: true; ms: number; exemplos: string[] }>('/ad/testar', { amostra }),

@@ -40,6 +40,7 @@ interface Props {
   atrasados: number;
   onNovoEmprestimo: () => void;
   onAd: () => void;
+  onRegras: () => void;
   user: User;
   /** nome do setor (settings.orgName) */
   orgName: string;
@@ -228,6 +229,7 @@ export function Header(p: Props) {
                 ['Trocar minha senha', p.onTrocarSenha, 'key', true],
                 ['Nome do setor', p.onNomeSetor, 'tag', perm.pode('setor.renomear')],
                 ['Active Directory', p.onAd, 'settings', perm.pode('ad.configurar')],
+                ['Regras de empréstimo', p.onRegras, 'shield', perm.pode('emprestimo.regras')],
                 ['Backup', p.onBackup, 'server', perm.pode('backup.ver')],
               ] as const
             ).filter((m) => m[3]).map(([label, fn, icon]) => (
