@@ -45,6 +45,9 @@ interface Props {
   onMembros: () => void;
   onTrocarSenha: () => void;
   onNomeSetor: () => void;
+  onBackup: () => void;
+  /** backup falhou ou atrasado: marca o avatar e o item "Backup" do menu */
+  backupAviso: string | null;
   onLogout: () => void;
 }
 
@@ -136,8 +139,11 @@ export function Header(p: Props) {
           {nav('relatorios', 'Relatórios', 'chart', p.levOpen && <span className="tab-dot" title="Levantamento em andamento" />)}
         </nav>
         <div className="sidebar-spacer" />
-        <button type="button" className="user-chip side-user" title={p.user.name} onClick={openMenu}>
-          <span className="avatar">{initials}</span>
+        <button type="button" className="user-chip side-user" title={p.backupAviso ?? p.user.name} onClick={openMenu}>
+          <span className="avatar-wrap">
+            <span className="avatar">{initials}</span>
+            {p.backupAviso && <span className="avatar-alert" aria-label="Backup precisa de atenção" />}
+          </span>
           <span className="side-user-name">{p.user.name}</span>
           <Icon name="more" />
         </button>
@@ -147,8 +153,11 @@ export function Header(p: Props) {
       <header className="topbar">
         <LogoMark size={30} className="on-brand" />
         <div className="topbar-title">{{ estoque: 'Estoque', emprestimos: 'Empréstimos', relatorios: 'Relatórios' }[p.view]}</div>
-        <button type="button" className="user-chip" title={p.user.name} onClick={openMenu}>
-          <span className="avatar">{initials}</span>
+        <button type="button" className="user-chip" title={p.backupAviso ?? p.user.name} onClick={openMenu}>
+          <span className="avatar-wrap">
+            <span className="avatar">{initials}</span>
+            {p.backupAviso && <span className="avatar-alert" aria-label="Backup precisa de atenção" />}
+          </span>
         </button>
       </header>
       <nav className="tabbar" aria-label="Seções">
@@ -194,18 +203,21 @@ export function Header(p: Props) {
                 ['Trocar minha senha', p.onTrocarSenha, 'key'],
                 ['Nome do setor', p.onNomeSetor, 'tag'],
                 ['Active Directory', p.onAd, 'settings'],
+                ['Backup', p.onBackup, 'server'],
               ] as const
             ).map(([label, fn, icon]) => (
               <button
                 key={label}
                 role="menuitem"
                 className="user-menu-item"
+                title={label === 'Backup' ? p.backupAviso ?? undefined : undefined}
                 onClick={() => {
                   setMenuPos(null);
                   fn();
                 }}
               >
                 <Icon name={icon} /> {label}
+                {label === 'Backup' && p.backupAviso && <span className="menu-alert">Atenção</span>}
               </button>
             ))}
             <button role="menuitem" className="user-menu-item" onClick={cycleTheme}>

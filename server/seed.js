@@ -1,17 +1,67 @@
 // Carrega dados de demonstração (itens nas categorias novas, com defeito/descarte, locais e tombos).
-// Uso: npm run seed        — só executa se o banco estiver vazio
-//      npm run seed -- --force  — apaga movimentações, levantamentos e itens e recarrega
+// Uso: npm run seed   — só executa se o banco estiver vazio; com dados, só avisa e não mexe em nada.
+//      npm run seed -- --force --sim-apagar-tudo
+//                      — APAGA itens, movimentações, levantamentos, empréstimos e fotos e recarrega os
+//                        exemplos. Só para máquina de teste. Antes de apagar, grava um backup completo
+//                        (banco + fotos) em DATA_DIR/backups/antes-do-seed-AAAAMMDD-HHmmss*.
+//      --force sozinho não apaga: explica e sai com código 1.
 import './tz.js'; // primeiro: fixa o fuso antes de qualquer data
+import './log.js'; // o que o seed fizer fica também no log do servidor
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, FOTOS_DIR } from './db.js';
+import { db, FOTOS_DIR, fecharBanco } from './db.js';
+import { BACKUPS_DIR } from './paths.js';
 
 const force = process.argv.includes('--force');
+const simApagar = process.argv.includes('--sim-apagar-tudo');
 const count = db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
+const nEmp = db.prepare('SELECT COUNT(*) AS n FROM emprestimos').get().n;
+
+if (force && !simApagar) {
+  console.error(
+    `ATENÇÃO: "--force" APAGA todos os itens, movimentações, levantamentos, empréstimos e fotos deste banco ` +
+      `(${count} itens, ${nEmp} empréstimos) e põe os dados de demonstração no lugar. Use só em máquina de teste.\n` +
+      'Nada foi alterado. Se é isso mesmo, rode: npm run seed -- --force --sim-apagar-tudo ' +
+      '(um backup completo do banco e das fotos é gravado antes, em data/backups/).'
+  );
+  fecharBanco();
+  process.exit(1);
+}
 
 if (count > 0 && !force) {
-  console.log(`O banco já tem ${count} itens. Use "npm run seed -- --force" para recarregar os dados de demonstração.`);
+  console.log(
+    `O banco já tem ${count} itens: os dados de demonstração só são carregados num banco vazio. Nada foi alterado.`
+  );
+  fecharBanco();
   process.exit(0);
+}
+
+/** Backup completo (banco + fotos) antes de apagar. Sem backup, não apaga. */
+function backupAntesDoSeed() {
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date();
+  const base = `antes-do-seed-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+  const arquivo = path.join(BACKUPS_DIR, `${base}.db`);
+  db.prepare('VACUUM INTO ?').run(arquivo);
+  const fotos = path.join(BACKUPS_DIR, `${base}-fotos`);
+  const nFotos = fs.existsSync(FOTOS_DIR) ? fs.readdirSync(FOTOS_DIR).length : 0;
+  if (nFotos) fs.cpSync(FOTOS_DIR, fotos, { recursive: true });
+  console.log(`Backup completo antes de apagar: ${arquivo}${nFotos ? ` e ${fotos} (${nFotos} arquivos de foto)` : ''}.`);
+  console.log(
+    '  Para voltar: pare o app, guarde o data/estoque.db atual em outro lugar (junto com o -wal e o -shm, se houver), ' +
+      `copie ${path.basename(arquivo)} para data/estoque.db${nFotos ? ' e o conteúdo da pasta de fotos para data/fotos/' : ''} e inicie o app.`
+  );
+}
+
+if (force) {
+  try {
+    backupAntesDoSeed();
+  } catch (err) {
+    console.error(`Não consegui fazer o backup antes de apagar (${err.message}). Nada foi apagado.`);
+    fecharBanco();
+    process.exit(1);
+  }
 }
 
 const now = Date.now();
@@ -220,3 +270,4 @@ db.transaction(() => {
 })();
 
 console.log(`Dados de demonstração carregados: ${ITEMS.length} itens e 4 empréstimos.`);
+fecharBanco();

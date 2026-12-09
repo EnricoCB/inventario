@@ -1,4 +1,4 @@
-import type { AdConfig, AvisoSenha, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, MovResumo, Pessoa, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -110,6 +110,19 @@ export interface NovoEmprestimo {
 
 export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
 
+export interface MovFiltros {
+  itemId?: number;
+  levId?: number;
+  kind?: MovementKind;
+  desde?: number;
+  ate?: number;
+  antes?: string;
+  limit?: number;
+}
+
+/** cursor da próxima página: "ts:id" da última movimentação recebida */
+export const cursorDe = (m: Pick<Movement, 'ts' | 'id'>) => `${m.ts}:${m.id}`;
+
 export const api = {
   // auth
   /** precisaCodigo: sem usuários e o aparelho não é o próprio servidor → o primeiro acesso pede o código */
@@ -143,8 +156,9 @@ export const api = {
   /** 409 { code: 'duplicado', item } se já existe um item com o mesmo nome normalizado. */
   createItem: (data: NewItemPayload) => post<Item>('/items', data),
   updateItem: (id: number, data: ItemPatch) => patch<Item>(`/items/${id}`, data),
+  /** movement: a movimentação gravada (null se nada mudou, ex.: já estava em 0) */
   adjust: (id: number, delta: number, note?: string) =>
-    post<{ item: Item; realDelta: number }>(`/items/${id}/adjust`, { delta, note: note ?? '' }),
+    post<{ item: Item; realDelta: number; movement: Movement | null }>(`/items/${id}/adjust`, { delta, note: note ?? '' }),
   registrar: (id: number, data: RegistrarPayload) =>
     post<{ item: Item; movement: Movement }>(`/items/${id}/registrar`, data),
   estado: (id: number, data: EstadoPayload) =>
@@ -208,8 +222,20 @@ export const api = {
   testarAd: (amostra: string) => post<{ ok: true; ms: number; exemplos: string[] }>('/ad/testar', { amostra }),
 
   // movimentações
-  movements: (filters: { itemId?: number; levId?: number; kind?: MovementKind } = {}) =>
-    request<Movement[]>(`/movements${qs(filters)}`),
+  /**
+   * Lista (mais novas primeiro), sempre com limite: padrão 500 (com levId, 5000), teto 5000.
+   * desde/ate: período (ms). antes: cursor "ts:id" do último item da página anterior (veja cursorDe).
+   */
+  movements: (filters: MovFiltros = {}) => request<Movement[]>(`/movements${qs({ ...filters })}`),
+  /** números de Relatórios no período, calculados no servidor */
+  movementsResumo: (desde?: number) => request<MovResumo>(`/movements/resumo${qs({ desde })}`),
+  /** locais já usados (itens e registros), para sugerir no campo Local */
+  locais: () => request<string[]>('/locais'),
+
+  // backup
+  backupStatus: () => request<BackupStatus>('/backup/status'),
+  /** faz o backup agora; 500 'backup_falhou' com { status } se der errado */
+  fazerBackup: () => post<BackupStatus>('/backup'),
 
   // levantamentos
   levantamentos: () => request<Lev[]>('/levantamentos'),

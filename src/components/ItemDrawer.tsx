@@ -15,7 +15,13 @@ export type DrawerSaveResult = { ok: boolean; conflict?: { item: Item; campos: s
 
 interface Props {
   item: Item;
+  /** histórico deste item (vem do servidor por itemId, em páginas) */
   history: Movement[];
+  /** ainda carregando a primeira página do histórico */
+  historyLoading?: boolean;
+  /** há movimentações mais antigas no servidor */
+  historyMore?: boolean;
+  onMoreHistory?: () => void;
   categories: string[];
   locations: string[];
   /** avisos de tombos deste item ("3 tombos para 4 un", "tombo X repetido em Y") */
@@ -94,6 +100,9 @@ const fromItem = (it: Item): FormVals => ({
 export function ItemDrawer({
   item,
   history,
+  historyLoading = false,
+  historyMore = false,
+  onMoreHistory,
   categories,
   locations,
   warnings,
@@ -468,7 +477,7 @@ export function ItemDrawer({
 
           <div className="drawer-section-title hist">Histórico</div>
           <div className="hist-list">
-            {history.length === 0 && <div className="hist-empty">Sem movimentações.</div>}
+            {history.length === 0 && <div className="hist-empty">{historyLoading ? 'Carregando…' : 'Sem movimentações.'}</div>}
             {history.map((h) => {
               const d = moveDelta(h);
               const detail = moveDetail(h);
@@ -489,6 +498,11 @@ export function ItemDrawer({
                 </div>
               );
             })}
+            {historyMore && history.length > 0 && (
+              <button type="button" className="hist-more" disabled={historyLoading} onClick={onMoreHistory}>
+                {historyLoading ? 'Carregando…' : 'Ver movimentações mais antigas'}
+              </button>
+            )}
           </div>
         </div>
         {dirty && saveRow}

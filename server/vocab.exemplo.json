@@ -1,0 +1,6 @@
+{
+  "_leia": "Modelo das listas suspensas da aba 'Defeito e descarte' da planilha. Copie para a pasta de dados como vocab.json (ex.: data/vocab.json) e edite. Vale na próxima planilha, sem reiniciar. Pode deixar de fora a lista que não quer mudar.",
+  "classificacao": ["Ocioso", "Recuperável", "Antieconômico", "Irrecuperável"],
+  "destino": ["Conserto", "Garantia", "Redistribuir", "Doação/recondicionamento", "Destinação ambientalmente adequada"],
+  "dadosApagados": ["Sim", "Não", "N/A"]
+}

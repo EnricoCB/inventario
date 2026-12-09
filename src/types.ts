@@ -428,9 +428,10 @@ export function categoryOptions(items: Pick<Item, 'category'>[]): string[] {
 }
 
 /** Locais já usados (itens e registros), em ordem alfabética. */
-export function locationOptions(items: Pick<Item, 'location'>[], movements: Pick<Movement, 'location'>[] = []): string[] {
+/** Locais para sugerir: os dos itens e os já usados em registros (extras, vindos de GET /locais). */
+export function locationOptions(items: Pick<Item, 'location'>[], extras: string[] = []): string[] {
   const seen = new Map<string, string>();
-  for (const l of [...items.map((i) => i.location), ...movements.map((m) => m.location)]) {
+  for (const l of [...items.map((i) => i.location), ...extras]) {
     const v = (l || '').trim();
     if (v && !seen.has(normalizeName(v))) seen.set(normalizeName(v), v);
   }
@@ -551,6 +552,40 @@ export interface Emprestimo {
   eventos?: EmprestimoEvento[];
 }
 
+/** GET /movements/resumo — números de Relatórios no período (calculados no servidor). */
+export interface MovResumo {
+  entradas: number;
+  nEntradas: number;
+  saidas: number;
+  nSaidas: number;
+  /** saídas por categoria, maior primeiro */
+  porCategoria: { nome: string; qtd: number }[];
+  /** até 6 itens com mais entradas + saídas do dia a dia */
+  maisMovimentados: { id: number; nome: string; entradas: number; saidas: number }[];
+  /** linhas da lista (os 'zerar' de um levantamento contam como uma) */
+  registros: number;
+  /** 'zerar' de cada levantamento no período: quantos itens e a soma */
+  zerados: { levId: number | null; itens: number; soma: number }[];
+}
+
+/** GET /backup/status */
+export interface BackupStatus {
+  ultimo: { em: number; arquivo: string; tamanho: number; ms: number; motivo: string } | null;
+  erro: { em: number; mensagem: string } | null;
+  /** cópia para BACKUP_DIR (null se não configurada) */
+  extra: { pasta: string; em?: number; ok?: boolean; erro?: string; fotos?: number; planilhas?: number } | null;
+  /** DATA_DIR/backups no servidor */
+  pasta: string;
+  dataDir: string;
+  proximo: number | null;
+  emAndamento: boolean;
+  arquivos: { nome: string; tamanho: number; tipo: 'diario' | 'mensal' }[];
+  diarios: number;
+  mensais: number;
+  /** texto pronto para a tela quando algo precisa de atenção (falhou, atrasado); senão null */
+  aviso: string | null;
+}
+
 export interface AdConfig {
   url: string;
   baseDn: string;
@@ -569,6 +604,8 @@ export interface AdConfig {
   alteradoEm: number | null;
   /** só na resposta do salvar: a senha guardada foi apagada (servidor ou conta mudou) */
   senhaApagada?: boolean;
+  /** as buscas estão pulando o AD agora (sem resposta há pouco ou senha recusada): o motivo; senão null */
+  suspenso?: string | null;
 }
 
 /** "Atrasado há 3 dias" · "Vence hoje" · "Vence amanhã" · "Vence em 5 dias" · "Devolvido em 12/12" */

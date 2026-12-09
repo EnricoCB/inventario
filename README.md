@@ -29,6 +29,9 @@ npm run build
 npm start
 ```
 
+Para deixar rodando de vez numa máquina (inicia com o Windows/Linux e volta sozinho se cair), veja
+[Instalar na máquina virtual](#instalar-na-máquina-virtual).
+
 No primeiro acesso, o app pede para criar o primeiro usuário (nome + senha de pelo menos
 6 caracteres). Depois disso o auto-cadastro fecha: as contas das outras pessoas são criadas
 por quem já tem acesso, em **Membros da equipe** (menu do usuário). Cada registro fica no
@@ -42,33 +45,41 @@ própria máquina do servidor (`http://localhost:3001`). De outro aparelho, a te
 ### Dados de demonstração
 
 ```bash
-npm run seed             # carrega 25 itens e 4 empréstimos de exemplo (só se o banco estiver vazio)
-npm run seed -- --force  # apaga movimentações, levantamentos, empréstimos e itens e recarrega os exemplos
+npm run seed    # carrega 25 itens e 4 empréstimos de exemplo — só num banco VAZIO; com dados, só avisa
 ```
+
+Recarregar os exemplos por cima de um banco com dados **apaga tudo** (itens, movimentações,
+levantamentos, empréstimos e fotos) e só serve para máquina de teste. Por isso `--force` sozinho não
+faz nada além de explicar; é preciso `npm run seed -- --force --sim-apagar-tudo`, e mesmo assim o seed
+grava antes um backup completo (banco + fotos) em `data/backups/antes-do-seed-AAAAMMDD-HHmmss.db` e
+`…-fotos/` e diz onde ficou.
 
 ## Atualizar com segurança
 
-1. **Pare o app** (feche a janela do servidor ou tecle `Ctrl+C` nela). No Windows, o `npm install`
-   falha com `EPERM` se o app estiver rodando.
+1. **Pare o app**: `Ctrl+C` na janela do servidor, ou `Stop-ScheduledTask -TaskName "Estoque TI"`
+   (Windows, como administrador) / `sudo systemctl stop estoque` (Linux) se ele roda sozinho. No
+   Windows, o `npm install` falha com `EPERM` se o app estiver rodando. Ao parar, o app consolida o
+   banco num arquivo só (`estoque.db`).
 2. Atualize e reconstrua:
 
    ```bash
    git pull
    npm install
    npm run build
-   npm start
    ```
+
+   e inicie de novo (`npm start`, `Start-ScheduledTask -TaskName "Estoque TI"` ou
+   `sudo systemctl start estoque`).
 
 3. Ao iniciar, o servidor atualiza o banco sozinho quando precisa. **Antes** de mexer, ele grava
    uma cópia completa em `data/estoque-antes-v1-AAAAMMDD-HHmmss.db` (aparece no console:
    "Backup antes da migração v1: …"). A atualização só roda uma vez; nas próximas partidas nada
    acontece.
-4. Para voltar ao estado anterior: pare o app, guarde o `data/estoque.db` atual em outro lugar,
-   apague `data/estoque.db-wal` e `data/estoque.db-shm` (se existirem) e renomeie o backup para
-   `data/estoque.db`.
+4. Para voltar ao estado anterior, siga [Restaurar um backup](#restaurar-um-backup) usando esse
+   arquivo `estoque-antes-v1-….db` (ou o backup diário de antes da atualização).
 
-Dica: copie a pasta `data/` inteira (com o app parado) para um pendrive ou rede de vez em quando.
-Ela inclui o banco, as planilhas guardadas e as fotos (`data/fotos/`).
+Personalizou as listas da planilha? Elas ficam em `data/vocab.json`, fora do git: o `git pull` não
+mexe nelas (veja [Planilha](#planilha-xlsx)).
 
 ### Avisos esperados do `npm install`
 
@@ -79,6 +90,110 @@ Ela inclui o banco, as planilhas guardadas e as fotos (`data/fotos/`).
 - **Nunca rode `npm audit fix --force`**: ele troca versões de forma incompatível (por exemplo, o
   Vite e o `exceljs`, que está fixado em `4.4.0` com o `uuid` forçado em `11.1.1` no
   `package.json`) e pode quebrar o build ou a planilha.
+
+## Instalar na máquina virtual
+
+O app fica numa máquina (ou VM) da rede interna, ligada o tempo todo. Ele precisa **iniciar sozinho**
+quando a máquina reinicia (o Windows Update reinicia todo mês) e **voltar sozinho** se cair. Os
+scripts em `scripts/` cuidam disso.
+
+### Windows (Tarefa Agendada)
+
+1. Instale o **Node.js 22 LTS** (ou mais novo) pelo instalador `.msi` de nodejs.org, com as opções
+   padrão (ele entra no PATH de todos os usuários).
+2. Ponha o app numa pasta fora do perfil do usuário, ex.: `C:\estoque-ti` (`git clone` ou zip).
+3. No Prompt de Comando, nessa pasta: `npm install` e depois `npm run build`.
+4. Teste à mão: `scripts\windows\iniciar-estoque.cmd` e abra `http://localhost:3001` (crie a primeira
+   conta). Pare com `Ctrl+C`.
+5. Opcional — configurações desta máquina (porta, pasta extra de backup, pasta dos dados): copie
+   `scripts\windows\config.exemplo.cmd` para `scripts\windows\config.cmd` e edite. O `config.cmd`
+   fica fora do git.
+6. Abra o **PowerShell como administrador** (botão direito → Executar como administrador) e rode:
+
+   ```
+   cd C:\estoque-ti
+   powershell -ExecutionPolicy Bypass -File scripts\windows\instalar-tarefa.ps1
+   ```
+
+   Ele registra a tarefa **Estoque TI** (inicia com o Windows, **sem ninguém logado**, como SYSTEM;
+   reinicia se cair; sem limite de tempo), libera a porta 3001 no firewall (redes de domínio e
+   particulares) e já inicia o app. Outra porta: `… instalar-tarefa.ps1 -Porta 8080`.
+7. Reinicie a máquina e confira que `http://IP:3001` abre sem ninguém entrar no Windows.
+
+- Parar / iniciar: `Stop-ScheduledTask -TaskName "Estoque TI"` / `Start-ScheduledTask -TaskName "Estoque TI"`.
+- Remover a tarefa e a regra do firewall: `scripts\windows\desinstalar-tarefa.ps1` (os dados ficam).
+- O `iniciar-estoque.cmd` reinicia o Node 5 s depois de uma queda (60 s depois de 5 quedas seguidas,
+  ex.: porta ocupada por outra cópia aberta à mão).
+
+### Linux (systemd)
+
+```bash
+# Node 22+ (Debian/Ubuntu)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
+# usuário próprio e a pasta do app
+sudo useradd --system --home /opt/estoque-ti --shell /usr/sbin/nologin estoque
+sudo git clone <endereço do repositório> /opt/estoque-ti
+sudo chown -R estoque:estoque /opt/estoque-ti
+cd /opt/estoque-ti && sudo -u estoque npm install && sudo -u estoque npm run build
+# serviço (ajuste User/WorkingDirectory no arquivo se usar outro caminho)
+sudo cp scripts/linux/estoque.service /etc/systemd/system/estoque.service
+sudo systemctl daemon-reload && sudo systemctl enable --now estoque
+sudo ufw allow 3001/tcp        # se o firewall ufw estiver ativo
+```
+
+- Situação e registros: `systemctl status estoque` e `journalctl -u estoque -f` (também em `data/logs/`).
+  O código de primeiro acesso aparece lá: `journalctl -u estoque | grep "Código de configuração"`.
+- Variáveis desta máquina (`BACKUP_DIR`, `PORT`, `AD_*`): em `/etc/default/estoque`, uma por linha
+  (ex.: `BACKUP_DIR=/mnt/backup/estoque`), e `sudo systemctl restart estoque`.
+- Relógio certo: `timedatectl set-ntp true`.
+
+### IP fixo
+
+Os celulares acessam pelo IP da máquina, então ele não pode mudar. O melhor é pedir à equipe de rede
+uma **reserva de DHCP** para o endereço MAC da máquina/VM. Sem isso, configure IP fixo na própria
+máquina (Windows: Configurações → Rede → Ethernet → Atribuição de IP → Manual; Linux: netplan ou
+NetworkManager). Mantenha o relógio sincronizado com o domínio (`w32tm /resync` no Windows).
+
+## Backup automático
+
+Com o app rodando, **1 minuto depois de iniciar e depois a cada 24 h**, o banco é copiado para
+`data/backups/estoque-AAAA-MM-DD.db` (cópia consistente, feita com o app no ar). Ficam os **14
+backups diários** mais recentes e o **primeiro de cada mês** dos últimos **12 meses**; os mais antigos
+são apagados sozinhos. Cada backup é um arquivo único, conferido pelo SQLite antes de substituir o do
+dia.
+
+**Copie também para outro lugar** — um backup no mesmo disco não salva de um disco queimado ou de uma
+VM apagada. Defina `BACKUP_DIR` (no `config.cmd` do Windows ou no `/etc/default/estoque` do Linux)
+com uma pasta de rede (`\\servidor\backup\estoque`) ou outro disco (`D:\backup-estoque`). A cada
+backup, vão para lá o banco do dia (mesma regra de 14 + 12) e, só o que é novo ou mudou, as pastas
+`fotos/` e `levantamentos/`. Pasta de rede no Windows: a tarefa roda como SYSTEM, que entra na rede
+como a conta do computador (`DOMÍNIO\NOMEDAMAQUINA$`); dê a ela permissão de **Modificar** na pasta.
+
+Na tela: menu do usuário → **Backup** mostra o último backup, o próximo, onde ficam e o botão **Fazer
+backup agora**. Se um backup falhar (disco cheio, pasta de rede fora do ar) ou estiver atrasado há mais
+de 2 dias, o avatar ganha um ponto vermelho e o item Backup mostra **Atenção** com o motivo. A falha
+fica no log e não derruba o app.
+
+### Restaurar um backup
+
+1. **Pare o app** (`Ctrl+C`, `Stop-ScheduledTask -TaskName "Estoque TI"` ou `sudo systemctl stop estoque`).
+   Ao parar, o banco é consolidado.
+2. Na pasta `data/`, **mova** `estoque.db` — junto com `estoque.db-wal` e `estoque.db-shm`, se
+   existirem — para uma pasta de guarda. Não apague o `-wal` sozinho: ele faz parte do banco atual.
+3. Copie o backup escolhido (`data/backups/estoque-AAAA-MM-DD.db`, ou o da pasta `BACKUP_DIR`) para
+   `data/estoque.db`.
+4. Perdeu fotos ou planilhas? Copie `fotos/` e `levantamentos/` da pasta `BACKUP_DIR` para `data/`.
+5. Inicie o app e confira.
+
+## Registros (logs)
+
+Tudo o que o servidor escreve na janela também vai para `data/logs/servidor-AAAA-MM.log`, com data e
+hora (um arquivo por mês; ficam 12 meses). Lá aparecem backups, erros, alterações do AD, senhas
+redefinidas e o código de primeiro acesso. Um erro inesperado é registrado e o servidor se encerra
+de forma limpa para a tarefa/serviço reiniciá-lo.
+
+Se aparecer **"A porta 3001 já está em uso — o Estoque TI já está aberto em outra janela?"**, já há
+uma cópia rodando (a tarefa, por exemplo). Feche a outra ou use outra porta (`PORT=3002`).
 
 ## Acesso pelo celular
 
@@ -165,9 +280,13 @@ Durante o levantamento, as entradas e saídas do dia a dia (+/−) continuam fun
   encerrado, baixa a cópia guardada no encerramento.
 
 Abas: Resumo · Inventário · Defeito e descarte · Reposição · Registros do levantamento ·
-Antes × contado (as duas últimas só na planilha do levantamento). As listas suspensas da aba
-*Defeito e descarte* vêm de `server/vocab.js`: para ajustá-las à norma do órgão, edite o arquivo e
-reinicie o servidor (não precisa de build).
+Antes × contado (as duas últimas só na planilha do levantamento).
+
+**Listas suspensas da aba *Defeito e descarte*** (classificação, destino previsto, dados apagados):
+para ajustá-las à norma do órgão, copie `server/vocab.exemplo.json` para `data/vocab.json` e edite
+(pode deixar de fora a lista que não quer mudar). Vale na próxima planilha, sem reiniciar, e não se
+perde ao atualizar com `git pull`. Arquivo com erro (JSON inválido, lista vazia, opção repetida): o
+log diz o que corrigir e as listas padrão continuam valendo. Não edite `server/vocab.js`.
 
 ## Empréstimos
 
@@ -211,6 +330,13 @@ Menu do usuário → **Active Directory**:
 | Atributo da matrícula / turma | padrão `employeeID` e `department`; sem turma, usa o nome da primeira OU (`OU=3A` → `3A`) |
 
 **Salvar e testar** conecta e mostra alguns nomes de exemplo. Contas desativadas não aparecem.
+
+**AD fora do ar ou lento:** cada consulta espera no máximo ~4 s. Se o AD não responder, a busca de
+pessoas passa 1 minuto sem consultá-lo e mostra na hora as pessoas já cadastradas, com o aviso "AD sem
+resposta — tentando de novo em 1 min; dá para cadastrar à mão". **Senha da conta de serviço recusada**
+(errada, expirada, conta bloqueada): o app **para de tentar** até a configuração ser salva de novo,
+para não bloquear a conta no domínio com tentativas erradas; a tela do Active Directory mostra o motivo.
+**Salvar e testar** sempre tenta, mesmo nesses casos.
 
 - **Prefira `ldaps://`** (porta 636). Com `ldap://` a tela avisa que a senha da conta de serviço
   trafega sem criptografia na rede.
@@ -264,7 +390,9 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
   antes de descartar ("Descartar alterações em Nome, Observação?")
 - **Esc** fecha só o painel de cima (ex.: o Devolver aberto sobre o detalhe do empréstimo)
 - **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,
-  saídas por categoria, itens mais movimentados, lista de movimentações
+  saídas por categoria, itens mais movimentados, lista de movimentações. Os números vêm calculados do
+  servidor e a lista chega em partes (**Mostrar mais** busca as seguintes), então a tela continua leve
+  depois de anos de uso; o detalhe do item traz só o histórico dele (**Ver movimentações mais antigas**)
 - **Impressão:** "Solicitação de reposição de estoque" em papel branco com colunas
   Em estoque / Mínimo / Repor (mín.) e coluna "Qtde sugerida" em branco para preencher à mão
 - **Equipe:** membros da equipe, troca e redefinição de senha, nome do setor (padrão "SERTI")
@@ -273,19 +401,25 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
 
 ```
 server/   API Express + SQLite
-          index.js, tz.js (fuso), routes.js, auth.js (senhas, sessões, limite de tentativas),
+          index.js (porta, encerramento limpo), app.js, tz.js (fuso), log.js (log em arquivo),
+          paths.js, backup.js, gzip.js, routes.js, auth.js (senhas, sessões, limite de tentativas),
           db.js (banco e migrações), model.js,
           levantamento.js, emprestimos.js, ad.js (Active Directory), export.js (planilha),
-          normalize.js, vocab.js, seed.js
+          normalize.js, vocab.js (+ vocab.exemplo.json), seed.js
+scripts/  windows/ (iniciar-estoque.cmd, config.exemplo.cmd, instalar-/desinstalar-tarefa.ps1)
+          linux/estoque.service (systemd)
 src/      Front-end React (components/, App.tsx, styles.css)
 project/  Protótipo original do Claude Design (referência de design)
 chats/    Transcrição da conversa de design (decisões e iterações)
 data/     Criada em runtime, fora do git:
             estoque.db                      banco
             estoque-antes-v1-*.db           backup automático antes da migração
+            backups/estoque-AAAA-MM-DD.db   backup diário (14 dias + 1 por mês, 12 meses)
+            logs/servidor-AAAA-MM.log       registros do servidor (12 meses)
+            vocab.json                      (opcional) listas da planilha personalizadas
             levantamentos/*.xlsx            planilhas guardadas no encerramento
             fotos/<id>.jpg, <id>-mini.jpg   fotos dos itens
 ```
 
-Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`), `TZ` (padrão
-`America/Campo_Grande`) e as do Active Directory (`AD_*`).
+Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`), `BACKUP_DIR` (pasta extra
+de backup, opcional), `TZ` (padrão `America/Campo_Grande`) e as do Active Directory (`AD_*`).

@@ -110,6 +110,7 @@ export function salvarAdConfig(b, who = '') {
       senhaApagada = true;
     }
   }
+  zerarDisjuntor(); // configuração nova: volta a tentar o AD
   const now = Date.now();
   setSetting('ad_alterado_por', who);
   setSetting('ad_alterado_em', String(now));
@@ -146,36 +147,148 @@ const primeiraOu = (dn) => /(?:^|,)OU=([^,]+)/i.exec(dn)?.[1]?.replace(/\\,/g, '
 const um = (v) => (Array.isArray(v) ? v[0] : v) ?? '';
 const lista = (v) => (Array.isArray(v) ? v : v ? [v] : []).map(String);
 
+/** Limites de espera: AD lento não pode segurar a tela de empréstimo (antes: 5 s + 6 s + 6 s). */
+export const AD_CONNECT_TIMEOUT = 3000;
+export const AD_TIMEOUT = 4000;
+
+/** Conecta e autentica a conta de serviço. Se o bind falhar, fecha a conexão antes de lançar. */
 async function conectar(cfg) {
   const client = new Client({
     url: cfg.url,
-    timeout: 6000,
-    connectTimeout: 5000,
+    timeout: AD_TIMEOUT,
+    connectTimeout: AD_CONNECT_TIMEOUT,
     tlsOptions: cfg.url.startsWith('ldaps:') ? { rejectUnauthorized: !cfg.ignorarCertificado } : undefined,
   });
-  const senha = ler('senha');
-  if (cfg.bindDn) await client.bind(cfg.bindDn, senha);
-  return client;
+  try {
+    if (cfg.bindDn) await client.bind(cfg.bindDn, ler('senha'));
+    return client;
+  } catch (err) {
+    await client.unbind().catch(() => {});
+    throw err;
+  }
 }
 
-/** Mensagem compreensível para os erros mais comuns de conexão/credencial. */
+const textoErro = (err) => String(err?.message ?? err ?? '');
+
+/** Credencial recusada (LDAP 49): senha errada, expirada, conta bloqueada/desativada… */
+const ehCredencial = (err) =>
+  err?.code === 49 || err?.name === 'InvalidCredentialsError' || /InvalidCredentials|0x31\b|data 5[23][2e3]|data 7(01|73|75)/i.test(textoErro(err));
+
+/** Sem resposta do servidor: recusado, nome não resolve, rede fora, tempo esgotado, conexão caiu. */
+const ehConexao = (err) =>
+  err?.code !== 3 && // TimeLimitExceeded: a busca demorou no servidor (não é falta de conexão)
+  (['ECONNREFUSED', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'EPIPE'].includes(err?.code) ||
+  /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|ECONNRESET|EAI_AGAIN|EPIPE|timed out|time ?out|socket hang up|Connection closed|closed the connection|Socket connection not established|getaddrinfo/i.test(textoErro(err)));
+
+const ehCertificado = (err) =>
+  /CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET)|ALTNAME/.test(String(err?.code ?? '')) ||
+  /certificate|self.signed|unable to verify/i.test(textoErro(err));
+
+/** Mensagem compreensível (em português) para os erros do AD. */
 export function explicarErroAd(err) {
-  const m = String(err?.message ?? err);
+  const m = textoErro(err);
   const code = err?.code;
-  if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|timeout|Timeout/i.test(m) || code === 'ECONNREFUSED') {
-    return 'Não consegui falar com o servidor do AD. Confira o endereço (ex.: ldap://dc01.escola.local) e se esta máquina alcança a porta 389 (ou 636 em ldaps).';
-  }
-  if (err?.code === 49 || err?.name === 'InvalidCredentialsError' || /InvalidCredentials|0x31\b|data 52e/i.test(m)) {
+  if (ehCredencial(err)) {
+    if (/data 775/i.test(m)) return 'A conta de serviço está BLOQUEADA no AD (muitas senhas erradas). Peça o desbloqueio e confira a senha.';
+    if (/data 532/i.test(m)) return 'A senha da conta de serviço EXPIROU no AD. Troque a senha no AD e salve a nova aqui.';
+    if (/data 533/i.test(m)) return 'A conta de serviço está DESATIVADA no AD.';
+    if (/data 701/i.test(m)) return 'A conta de serviço EXPIROU no AD.';
+    if (/data 773/i.test(m)) return 'O AD pede que a senha da conta de serviço seja trocada antes do uso.';
     return 'Usuário ou senha da conta de serviço recusados pelo AD.';
   }
-  if (err?.code === 50 || /0x32\b|InsufficientAccess/i.test(m)) {
-    return 'A conta de serviço não tem permissão para buscar usuários nessa base.';
-  }
-  if (/certificate|self.signed|CERT/i.test(m)) {
+  if (ehCertificado(err) && !/timed out|timeout/i.test(m)) {
     return 'Certificado do servidor LDAPS não reconhecido (certificado interno do domínio?). Marque "Aceitar certificado LDAPS não confiável".';
   }
-  if (err?.code === 32 || /NoSuchObject|0000208D|0x20\b/i.test(m)) return 'A base de busca (Base DN) não existe no AD. Ex.: DC=escola,DC=local';
-  return `Erro do AD: ${m}`;
+  if (ehConexao(err)) {
+    if (/timed out|time ?out|ETIMEDOUT/i.test(m)) {
+      return 'O servidor do AD não respondeu a tempo. Confira o endereço (ex.: ldap://dc01.escola.local) e se esta máquina alcança a porta 389 (ou 636 em ldaps).';
+    }
+    if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(m)) return 'Não encontrei o servidor do AD pelo nome. Confira o endereço (ex.: ldap://dc01.escola.local) ou use o IP.';
+    return 'Não consegui falar com o servidor do AD. Confira o endereço (ex.: ldap://dc01.escola.local) e se esta máquina alcança a porta 389 (ou 636 em ldaps).';
+  }
+  if (code === 50 || /0x32\b|InsufficientAccess/i.test(m)) {
+    return 'A conta de serviço não tem permissão para buscar usuários nessa base.';
+  }
+  if (code === 32 || /NoSuchObject|0000208D|0x20\b/i.test(m)) return 'A base de busca (Base DN) não existe no AD. Ex.: DC=escola,DC=local';
+  if (code === 34 || /InvalidDNSyntax|0x22\b/i.test(m)) return 'A base de busca ou a conta de serviço não está no formato certo (ex.: DC=escola,DC=local).';
+  if (code === 51 || code === 52 || /Busy|Unavailable|0x3[34]\b/i.test(m)) return 'O servidor do AD está ocupado ou indisponível agora. Tente de novo em instantes.';
+  if (code === 53 || /UnwillingToPerform|0x35\b/i.test(m)) return 'O AD recusou a operação (conta de serviço sem permissão ou exigência de ldaps://).';
+  if (code === 8 || /StrongerAuthRequired|0x8\b/i.test(m)) return 'O AD exige conexão segura: use ldaps:// (porta 636).';
+  if (code === 3 || /TimeLimitExceeded/i.test(m)) return 'A busca no AD demorou demais. Digite mais letras do nome ou o login.';
+  return `Erro do AD não reconhecido: ${m}`;
+}
+
+// ---------- disjuntor ----------
+// AD fora do ar: depois de uma falha de conexão/tempo esgotado, a busca de pessoas pula o AD por 1 min
+// e responde na hora com as pessoas já cadastradas. Credencial recusada: não tenta mais até a
+// configuração mudar (Salvar), para não bloquear a conta de serviço no domínio com binds errados.
+// "Salvar e testar" (testarAD) ignora o disjuntor.
+
+export const DISJUNTOR_MS = 60 * 1000;
+let disjuntor = null; // { tipo: 'conexao' | 'credencial', ate, assinatura, mensagem }
+
+/** o que identifica a configuração: mudou qualquer um destes, o bloqueio por credencial cai */
+const assinatura = () => {
+  const c = adConfig();
+  return JSON.stringify([c.url, c.bindDn, ler('senha'), c.baseDn]);
+};
+
+/** Aviso para a tela se o AD está sendo pulado agora (senão null). */
+export function adPulado() {
+  if (!disjuntor) return null;
+  if (disjuntor.tipo === 'credencial') {
+    if (disjuntor.assinatura !== assinatura()) {
+      disjuntor = null;
+      return null;
+    }
+    return `${disjuntor.mensagem} O app parou de consultar o AD para não bloquear a conta: corrija em Active Directory → Salvar e testar. Dá para cadastrar a pessoa à mão.`;
+  }
+  if (Date.now() >= disjuntor.ate) {
+    disjuntor = null;
+    return null;
+  }
+  return disjuntor.aviso;
+}
+
+const AVISO_SEM_RESPOSTA = 'AD sem resposta — tentando de novo em 1 min; dá para cadastrar à mão.';
+
+/** Registra a falha (abre o disjuntor quando é de conexão ou de credencial). */
+function anotarFalha(err) {
+  if (ehCredencial(err)) {
+    const novo = !disjuntor || disjuntor.tipo !== 'credencial';
+    disjuntor = { tipo: 'credencial', ate: Infinity, assinatura: assinatura(), mensagem: explicarErroAd(err) };
+    if (novo) console.error(`Active Directory: ${disjuntor.mensagem} Buscas no AD suspensas até a configuração ser salva de novo.`);
+  } else if (ehConexao(err) || ehCertificado(err)) {
+    const novo = !disjuntor;
+    const mensagem = explicarErroAd(err);
+    // certificado recusado: diz o motivo (não é "sem resposta"); o resto: o aviso padrão
+    const aviso = ehCertificado(err) && !ehConexao(err) ? `${mensagem} Tentando de novo em 1 min; dá para cadastrar à mão.` : AVISO_SEM_RESPOSTA;
+    disjuntor = { tipo: 'conexao', ate: Date.now() + DISJUNTOR_MS, assinatura: '', mensagem, aviso };
+    if (novo) console.error(`Active Directory sem resposta (${textoErro(err)}). Buscas no AD suspensas por 1 min.`);
+  }
+}
+
+/** Zera o disjuntor (configuração salva ou teste bem-sucedido). */
+export function zerarDisjuntor() {
+  disjuntor = null;
+}
+
+/**
+ * Busca de pessoas para a tela: respeita o disjuntor. Devolve { resultados, aviso } — nunca lança;
+ * com o AD fora, resultados = [] e o aviso diz o que houve.
+ */
+export async function buscarADComAviso(q, limite) {
+  const pulado = adPulado();
+  if (pulado) return { resultados: [], aviso: pulado, pulado: true };
+  try {
+    return { resultados: await buscarAD(q, limite), aviso: null };
+  } catch (err) {
+    if (err?.muitos) return { resultados: [], aviso: err.message };
+    anotarFalha(err);
+    if (disjuntor?.tipo === 'conexao') return { resultados: [], aviso: disjuntor.aviso };
+    if (disjuntor?.tipo === 'credencial') return { resultados: [], aviso: adPulado() };
+    return { resultados: [], aviso: explicarErroAd(err) };
+  }
 }
 
 /**
@@ -196,8 +309,9 @@ export async function buscarAD(q, limite = 20) {
     '(!(userAccountControl:1.2.840.113556.1.4.803:=2))' + // conta desativada fica de fora
     `(|(displayName=${nomeLike})(cn=${nomeLike})(sAMAccountName=${one}*)(mail=${one}*)(${attrMat}=${one}*)))`;
 
-  const client = await conectar(cfg);
+  let client = null;
   try {
+    client = await conectar(cfg);
     let entries = [];
     try {
       ({ searchEntries: entries } = await client.search(cfg.baseDn, {
@@ -238,16 +352,22 @@ export async function buscarAD(q, limite = 20) {
       };
     });
   } finally {
-    await client.unbind().catch(() => {});
+    // sempre fecha a conexão (antes, um bind recusado deixava o socket aberto a cada busca)
+    if (client) await client.unbind().catch(() => {});
   }
 }
 
-/** Testa conexão + credencial + base, e conta quantas pessoas uma busca simples acha. */
+/**
+ * Testa conexão + credencial + base, e conta quantas pessoas uma busca simples acha. Ignora o
+ * disjuntor (é o "Salvar e testar"); deu certo → zera; falhou → o disjuntor segue a falha.
+ */
 export async function testarAD(amostra = 'a') {
   const t0 = Date.now();
   const r = await buscarAD(amostra, 5).catch((err) => {
     if (err.muitos) return [{ nome: '(muitas)' }];
+    anotarFalha(err);
     throw err;
   });
+  zerarDisjuntor();
   return { ok: true, ms: Date.now() - t0, exemplos: r.slice(0, 3).map((p) => `${p.nome}${p.tipo ? ` (${p.tipo})` : ''}`) };
 }

@@ -2707,6 +2707,19 @@ button, a.btn-link, .pill, .tab {
   border-left: 1px solid var(--border); border-top: 1px solid var(--border); margin: 0 0 0 -1px; margin-top: -1px;
 }
 .stat-grid .stat-card.stat-link:hover { background: var(--hover); }
+/* Relatórios carregando os números do período */
+.stat-grid .stat-sk {
+  padding: 14px 16px; min-height: 86px;
+  border-left: 1px solid var(--border); border-top: 1px solid var(--border); margin: -1px 0 0 -1px;
+}
+.relat-loading { margin-bottom: 14px; }
+.moves-more:disabled { color: var(--text-3); cursor: progress; }
+.hist-more {
+  width: 100%; height: 38px; margin-top: 4px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: none; color: var(--accent-soft); font-size: 12.5px; font-weight: 500;
+}
+.hist-more:disabled { color: var(--text-3); cursor: progress; }
 .stat-label { font-size: 12.5px; }
 .lev-stats { gap: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .lev-stats .sit-cell { border: none; border-radius: 0; border-left: 1px solid var(--border); margin-left: -1px; border-top: 1px solid var(--border); margin-top: -1px; }
@@ -2780,3 +2793,44 @@ button, a.btn-link, .pill, .tab {
   .agenda-rostos { padding-top: 6px; min-height: 26px; }
 }
 @media (max-width: 699px) { .acao { min-height: 64px; } }
+
+/* ---------- Backup (menu do usuário) ---------- */
+.bk-alert, .ad-suspenso {
+  font-size: 13px; line-height: 1.45; color: var(--red-soft);
+  background: var(--red-bg); border: 1px solid var(--red-border); border-radius: 6px;
+  padding: 9px 11px; margin-bottom: 12px;
+}
+.bk-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.bk-row {
+  display: grid; grid-template-columns: 150px 1fr; gap: 4px 14px; align-items: baseline;
+  padding: 11px 14px; font-size: 13px; color: var(--text);
+}
+.bk-row + .bk-row { border-top: 1px solid var(--row-border); }
+.bk-k { font-size: 12.5px; color: var(--text-2); font-weight: 600; }
+.bk-v { min-width: 0; line-height: 1.45; }
+.bk-v b { font-weight: 600; }
+.bk-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.bk-sub.bad { color: var(--red-soft); }
+.bk-muted { color: var(--text-3); }
+.bk-path, .bk-v code, .bk-steps code {
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-soft);
+  background: var(--surface-2); border: 1px solid var(--border-2); border-radius: 4px; padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+/* caminho no painel: um bloco só (não quebra em pedaços de caixa) */
+.bk-v .bk-path { display: block; width: fit-content; max-width: 100%; padding: 3px 7px; line-height: 1.5; }
+.bk-steps code { -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.bk-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.bk-title { margin: 18px 0 6px; }
+.bk-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.55; color: var(--text-soft); display: flex; flex-direction: column; gap: 5px; }
+.bk-steps b { color: var(--text); font-weight: 600; }
+@media (max-width: 699px) {
+  .bk-row { grid-template-columns: 1fr; padding: 11px 12px; }
+}
+/* aviso no menu do usuário: backup falhou ou atrasado */
+.user-menu-item .menu-alert { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--red-soft); }
+.avatar-wrap { position: relative; display: inline-flex; }
+.avatar-alert {
+  position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--red); border: 2px solid var(--surface);
+}

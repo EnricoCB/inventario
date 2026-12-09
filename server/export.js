@@ -11,6 +11,7 @@ import {
   DADOS_APAGADOS,
   compareCategory,
   conservacaoLabel,
+  atualizarVocabulario,
 } from './vocab.js';
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -613,6 +614,7 @@ export function buildWorkbook(data) {
 }
 
 export async function planilhaBuffer(data) {
+  atualizarVocabulario(); // DATA_DIR/vocab.json novo ou alterado vale já nesta planilha
   const buf = await buildWorkbook(data).xlsx.writeBuffer();
   return Buffer.from(buf);
 }

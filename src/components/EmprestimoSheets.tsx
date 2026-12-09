@@ -1056,6 +1056,9 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         </>
       }
     >
+      {salvo?.suspenso && !msg && (
+        <div className="ad-suspenso" role="status">{salvo.suspenso}</div>
+      )}
       {semTls && (
         <div className="reg-notice" role="note">
           Endereço <b>ldap://</b> (sem TLS): a senha da conta de serviço trafega sem criptografia na rede; prefira{' '}

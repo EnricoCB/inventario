@@ -1,13 +1,11 @@
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { DATA_DIR } from './paths.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
-
-export const db = new Database(path.join(DATA_DIR, 'estoque.db'));
+export { DATA_DIR };
+export const DB_FILE = path.join(DATA_DIR, 'estoque.db');
+export const db = new Database(DB_FILE);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -259,3 +257,25 @@ export function setSetting(key, value) {
 }
 
 export const orgName = () => getSetting('org_name', 'SERTI') || 'SERTI';
+
+// ---------- WAL e encerramento ----------
+
+/**
+ * Consolida o WAL no estoque.db (o arquivo -wal fica vazio). Roda a cada hora, antes de cada backup e
+ * ao parar o app: assim o estoque.db sozinho nunca fica dias atrás do que foi gravado.
+ */
+export function consolidarWal() {
+  if (!db.open) return;
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch (err) {
+    console.error('Não consegui consolidar o banco (WAL):', err?.message ?? err);
+  }
+}
+
+/** Fecha o banco de forma limpa (consolida o WAL antes). Idempotente. */
+export function fecharBanco() {
+  if (!db.open) return;
+  consolidarWal();
+  db.close();
+}

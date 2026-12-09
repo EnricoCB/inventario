@@ -9,3 +9,7 @@ data/levantamentos/
 .DS_Store
 tsconfig.tsbuildinfo
 data/fotos/
+data/logs/
+data/backups/
+data/vocab.json
+scripts/windows/config.cmd

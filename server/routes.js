@@ -35,6 +35,7 @@ import {
 } from './levantamento.js';
 import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
 import { registrarRotasEmprestimos } from './emprestimos.js';
+import { registrarRotasBackup } from './backup.js';
 
 export const api = Router();
 
@@ -558,13 +559,14 @@ api.post(
       const item = getItemOr404(req.params.id);
       const next = Math.max(0, item.qty + delta);
       const real = next - item.qty; // clamped at zero, like the prototype
+      let movement = null;
       if (real !== 0) {
         const now = Date.now();
         stmts.adjustQty.run({ id: item.id, qty: next, now });
-        const mv = recordMovement({ itemId: item.id, kind: 'mov', delta: real, note, who: req.user.name, ts: now });
-        saveUndo(mv.id, item);
+        movement = recordMovement({ itemId: item.id, kind: 'mov', delta: real, note, who: req.user.name, ts: now });
+        saveUndo(movement.id, item);
       }
-      return { item: itemRow(stmts.itemById.get(item.id)), realDelta: real };
+      return { item: itemRow(stmts.itemById.get(item.id)), realDelta: real, movement };
     })();
     res.json(body);
   })
@@ -783,24 +785,140 @@ api.post(
 );
 
 // ---------- movements ----------
+// Nada de baixar o histórico inteiro: a lista vem por período, por item ou por levantamento, com
+// limite (padrão 500, teto 5000) e paginação por cursor. Os números de Relatórios vêm do /resumo.
 
-api.get('/movements', (req, res) => {
+export const MOV_LIMITE = 500;
+export const MOV_TETO = 5000;
+
+/** Data em ms (inteiro ≥ 0) ou 400. */
+function parseTs(v, label) {
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < 0) throw new HttpError(400, `${label}: informe a data em milissegundos`, { code: 'filtro_invalido' });
+  return n;
+}
+
+/**
+ * Filtros comuns: itemId, levId, kind, desde (ts ≥), ate (ts ≤) e antes ("ts:id", o último da página
+ * anterior: devolve os mais antigos que ele, na mesma ordem ts DESC, id DESC).
+ */
+function filtrosMovimentos(q, { comCursor = true } = {}) {
   const clauses = [];
   const params = {};
-  if (req.query.itemId) {
+  if (q.itemId) {
     clauses.push('m.item_id = @itemId');
-    params.itemId = parseIntOr(req.query.itemId, -1);
+    params.itemId = parseIntOr(q.itemId, -1);
   }
-  if (req.query.levId) {
+  if (q.levId) {
     clauses.push('m.lev_id = @levId');
-    params.levId = parseIntOr(req.query.levId, -1);
+    params.levId = parseIntOr(q.levId, -1);
   }
-  if (req.query.kind) {
+  if (q.kind) {
     clauses.push('m.kind = @kind');
-    params.kind = String(req.query.kind);
+    params.kind = String(q.kind);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-  res.json(db.prepare(`${MOVEMENT_SELECT} ${where} ORDER BY m.ts DESC, m.id DESC`).all(params));
+  if (q.desde !== undefined && q.desde !== '') {
+    clauses.push('m.ts >= @desde');
+    params.desde = parseTs(q.desde, 'desde');
+  }
+  if (q.ate !== undefined && q.ate !== '') {
+    clauses.push('m.ts <= @ate');
+    params.ate = parseTs(q.ate, 'ate');
+  }
+  if (comCursor && q.antes) {
+    const m = /^(\d+):(\d+)$/.exec(String(q.antes));
+    if (!m) throw new HttpError(400, 'antes: use "ts:id" do último registro', { code: 'filtro_invalido' });
+    clauses.push('(m.ts < @antesTs OR (m.ts = @antesTs AND m.id < @antesId))');
+    params.antesTs = Number(m[1]);
+    params.antesId = Number(m[2]);
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+api.get(
+  '/movements',
+  h((req, res) => {
+    const { where, params } = filtrosMovimentos(req.query);
+    // de um levantamento (ex.: os 'zerar' para "não encontrados"), o padrão é o teto: a lista é limitada
+    // pelo número de itens
+    let limit = req.query.levId ? MOV_TETO : MOV_LIMITE;
+    if (req.query.limit !== undefined && req.query.limit !== '') {
+      const n = Number(req.query.limit);
+      if (!Number.isInteger(n) || n < 1) throw new HttpError(400, 'limit: informe um número inteiro positivo', { code: 'filtro_invalido' });
+      limit = Math.min(n, MOV_TETO);
+    }
+    params.limit = limit;
+    res.json(db.prepare(`${MOVEMENT_SELECT} ${where} ORDER BY m.ts DESC, m.id DESC LIMIT @limit`).all(params));
+  })
+);
+
+/**
+ * Números de Relatórios no período (desde/ate), calculados aqui para não baixar as movimentações:
+ * entradas e saídas do dia a dia (kind 'mov' pelo sinal; 'cadastro' fora de levantamento é entrada;
+ * a quantidade soma os três baldes), saídas por categoria, itens mais movimentados (só 'mov'), quantas
+ * linhas a lista tem (os 'zerar' de um levantamento viram uma linha) e os 'zerar' de cada levantamento.
+ */
+api.get(
+  '/movements/resumo',
+  h((req, res) => {
+    const { where, params } = filtrosMovimentos({ desde: req.query.desde, ate: req.query.ate }, { comCursor: false });
+    const cte = `WITH mv AS (
+      SELECT m.id, m.item_id, m.kind, m.lev_id, m.ts, (m.delta + m.d_defeito + m.d_descarte) AS s,
+             i.name AS item, i.category
+      FROM movements m JOIN items i ON i.id = m.item_id ${where})`;
+    const ENTRADA = "((kind = 'mov' AND s > 0) OR (kind = 'cadastro' AND lev_id IS NULL AND s > 0))";
+    const SAIDA = "(kind = 'mov' AND s < 0)";
+    const t = db
+      .prepare(
+        `${cte} SELECT
+           COALESCE(SUM(CASE WHEN ${ENTRADA} THEN s END), 0) AS entradas,
+           COUNT(CASE WHEN ${ENTRADA} THEN 1 END) AS nEntradas,
+           COALESCE(SUM(CASE WHEN ${SAIDA} THEN -s END), 0) AS saidas,
+           COUNT(CASE WHEN ${SAIDA} THEN 1 END) AS nSaidas,
+           COUNT(CASE WHEN kind <> 'zerar' THEN 1 END) AS naoZerar
+         FROM mv`
+      )
+      .get(params);
+    const porCategoria = db
+      .prepare(
+        `${cte} SELECT category AS nome, SUM(-s) AS qtd FROM mv WHERE ${SAIDA}
+         GROUP BY category ORDER BY qtd DESC, MAX(ts) DESC, MAX(id) DESC`
+      )
+      .all(params);
+    const maisMovimentados = db
+      .prepare(
+        `${cte} SELECT item_id AS id, item AS nome,
+           SUM(CASE WHEN s > 0 THEN s ELSE 0 END) AS entradas, SUM(CASE WHEN s < 0 THEN -s ELSE 0 END) AS saidas
+         FROM mv WHERE kind = 'mov' AND s <> 0 GROUP BY item_id`
+      )
+      .all(params)
+      .sort((a, b) => b.entradas + b.saidas - (a.entradas + a.saidas) || a.nome.localeCompare(b.nome, 'pt-BR'))
+      .slice(0, 6);
+    const zerados = db
+      .prepare(`${cte} SELECT lev_id AS levId, COUNT(*) AS itens, SUM(s) AS soma FROM mv WHERE kind = 'zerar' GROUP BY lev_id`)
+      .all(params);
+    res.json({
+      entradas: t.entradas,
+      nEntradas: t.nEntradas,
+      saidas: t.saidas,
+      nSaidas: t.nSaidas,
+      porCategoria,
+      maisMovimentados,
+      registros: t.naoZerar + zerados.length,
+      zerados,
+    });
+  })
+);
+
+/** Locais já usados (itens e registros), para as sugestões do campo Local. */
+api.get('/locais', (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT TRIM(location) AS l FROM items WHERE TRIM(location) <> ''
+       UNION SELECT DISTINCT TRIM(location) FROM movements WHERE TRIM(location) <> ''`
+    )
+    .all();
+  res.json(rows.map((r) => r.l));
 });
 
 // ---------- levantamentos ----------
@@ -955,6 +1073,10 @@ api.get(
 // ---------- empréstimos e Active Directory ----------
 
 registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote });
+
+// ---------- backup (menu do usuário → Backup) ----------
+
+registrarRotasBackup(api, { h, HttpError });
 
 // ---------- erros ----------
 

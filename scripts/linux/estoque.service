@@ -1,0 +1,36 @@
+# Estoque TI como serviço do systemd (VM Linux): inicia com a máquina e reinicia se cair.
+#
+# Instalação (ajuste User, Group e WorkingDirectory se o app não estiver em /opt/estoque-ti):
+#   sudo cp scripts/linux/estoque.service /etc/systemd/system/estoque.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now estoque
+# Ver:      systemctl status estoque      ·   journalctl -u estoque -f   (e data/logs/)
+# Parar:    sudo systemctl stop estoque   ·   Iniciar: sudo systemctl start estoque
+#
+# Variáveis desta máquina (BACKUP_DIR, PORT, AD_*…) num arquivo fora do git:
+#   /etc/default/estoque   (uma por linha, ex.: BACKUP_DIR=/mnt/backup/estoque)
+
+[Unit]
+Description=Estoque TI (controle de estoque do setor de TI)
+After=network-online.target
+Wants=network-online.target
+# nunca desiste de reiniciar
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=estoque
+Group=estoque
+WorkingDirectory=/opt/estoque-ti
+Environment=NODE_ENV=production
+Environment=PORT=3001
+EnvironmentFile=-/etc/default/estoque
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=5
+# ao parar, o app recebe SIGTERM, fecha as conexões e consolida o banco (WAL) antes de sair
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, downloads } from './api';
+import { api, ApiError, cursorDe, downloads } from './api';
 import type { EstadoPayload, ItemPatch, LoteAcao, NovoEmprestimo } from './api';
-import type { Emprestimo, Item, Lev, LevAtual, Movement, Pessoa, User } from './types';
+import type { BackupStatus, Emprestimo, Item, Lev, LevAtual, Movement, Pessoa, User } from './types';
 import {
   categoryOptions,
   hasDefect,
@@ -45,8 +45,11 @@ import { Login } from './components/Login';
 import { PrintDoc, type PrintMode } from './components/PrintDoc';
 import { AndamentoModal, EncerrarLevantamento, ResumoModal, type EncerrarResult } from './components/LevModals';
 import { MembrosModal, NomeSetorModal, TrocarSenhaModal } from './components/TeamModals';
+import { BackupSheet } from './components/BackupSheet';
 
 const POLL_MS = 20_000;
+/** movimentações do histórico do drawer por página */
+const HIST_PAGE = 100;
 const LS_LAST_LOCATION = 'estoque.ultimoLocal';
 const LS_LAYOUT = 'estoque.visualizacao';
 const LS_GROUP = 'estoque.agrupar';
@@ -109,7 +112,7 @@ interface PopState {
  * aparelho); o Encerrar guarda o levantamento (a faixa some ao encerrar).
  */
 type LevModal = { kind: 'andamento'; levId: number } | { kind: 'encerrar'; lev: Lev };
-type UserModal = 'membros' | 'senha' | 'setor';
+type UserModal = 'membros' | 'senha' | 'setor' | 'backup';
 
 /** "Cabo HDMI: +5 (Armário A) → 17 un" */
 function registroToast(item: Item, d: { uso: number; defeito: number; descarte: number }, loc: string, novo: boolean) {
@@ -128,7 +131,17 @@ export default function App() {
   const [precisaCodigo, setPrecisaCodigo] = useState(false);
 
   const [items, setItems] = useState<Item[]>([]);
-  const [movements, setMovements] = useState<Movement[]>([]);
+  /**
+   * Histórico do item aberto no drawer: só dele, em páginas (o app não baixa o histórico inteiro).
+   * mais = há movimentações mais antigas no servidor.
+   */
+  const [hist, setHist] = useState<{ itemId: number; moves: Movement[]; mais: boolean; carregando: boolean } | null>(null);
+  /** locais já usados em registros (GET /locais), para as sugestões do campo Local */
+  const [locaisExtra, setLocaisExtra] = useState<string[]>([]);
+  /** muda a cada mutação ou foco: Relatórios recarrega os números e a lista do período */
+  const [movVer, setMovVer] = useState(0);
+  /** situação do backup (menu do usuário → Backup); aviso aparece no menu */
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [levAtual, setLevAtual] = useState<LevAtual>({ levantamento: null, andamento: null });
   const [levs, setLevs] = useState<Lev[]>([]);
   const [orgName, setOrgName] = useState('');
@@ -186,7 +199,9 @@ export default function App() {
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const pending = useRef(new Map<number, number>()); // ajustes em voo por item
   const freshest = useRef(new Map<number, Item>()); // snapshot mais novo do servidor por item
-  const tempId = useRef(-1); // ids locais p/ movimentações sintetizadas
+  const histRef = useRef(hist);
+  histRef.current = hist;
+  const histSeq = useRef(0); // descarta respostas velhas do histórico do drawer
   // Muda a cada mutação própria (início e fim): uma recarga que começou antes é descartada,
   // para uma resposta velha não sobrescrever o que acabou de ser gravado.
   const epoch = useRef(0);
@@ -283,17 +298,73 @@ export default function App() {
     setLoaded(true);
   }, []);
 
-  const reloadMovements = useCallback(async () => {
-    const e = epoch.current;
-    const movs = await api.movements();
-    if (e !== epoch.current) return;
-    setMovements(movs);
+  /**
+   * (Re)carrega o histórico do item do drawer. mais=true: acrescenta a página seguinte (mais antiga).
+   * Numa recarga, traz de novo pelo menos o tanto que já aparecia.
+   */
+  const carregarHistorico = useCallback(async (itemId: number, mais = false) => {
+    const seq = ++histSeq.current;
+    const atual = histRef.current?.itemId === itemId ? histRef.current : null;
+    const ultimo = atual?.moves[atual.moves.length - 1];
+    if (mais && !ultimo) return;
+    const limit = mais ? HIST_PAGE : Math.min(5000, Math.max(HIST_PAGE, atual?.moves.length ?? 0));
+    setHist(atual ? { ...atual, carregando: true } : { itemId, moves: [], mais: false, carregando: true });
+    try {
+      const moves = await api.movements(mais && ultimo ? { itemId, antes: cursorDe(ultimo), limit } : { itemId, limit });
+      if (seq !== histSeq.current) return;
+      setHist((cur) => {
+        const base = mais && cur?.itemId === itemId ? cur.moves : [];
+        const ids = new Set(base.map((m) => m.id));
+        return { itemId, moves: [...base, ...moves.filter((m) => !ids.has(m.id))], mais: moves.length === limit, carregando: false };
+      });
+    } catch (err) {
+      if (seq === histSeq.current) setHist((cur) => (cur && cur.itemId === itemId ? { ...cur, carregando: false } : cur));
+      throw err;
+    }
   }, []);
 
-  const reload = useCallback(
-    () => Promise.all([reloadLight(), reloadMovements()]).then(() => undefined),
-    [reloadLight, reloadMovements]
+  /**
+   * Depois de uma mutação que devolve a movimentação gravada: entra no histórico do drawer (se for do
+   * item aberto) sem recarregar nada; Relatórios recarrega os números.
+   */
+  const addMove = useCallback(
+    (m: Movement | null | undefined) => {
+      setMovVer((v) => v + 1);
+      if (!m) return;
+      const loc = m.location?.trim();
+      if (loc) setLocaisExtra((prev) => (prev.includes(loc) ? prev : [...prev, loc]));
+      const h = histRef.current;
+      if (!h || h.itemId !== m.itemId) return;
+      if (h.carregando) {
+        // a primeira página ainda vem: pede de novo (já com esta movimentação)
+        carregarHistorico(m.itemId).catch(quietError);
+        return;
+      }
+      histSeq.current += 1; // uma recarga em voo (de antes desta mutação) não apaga a movimentação nova
+      setHist((cur) =>
+        cur && cur.itemId === m.itemId ? { ...cur, moves: [m, ...cur.moves.filter((x) => x.id !== m.id)] } : cur
+      );
+    },
+    [carregarHistorico, quietError]
   );
+
+  /** Mutação sem a movimentação na resposta (edição, lote, desfazer, empréstimo…): recarrega só o necessário. */
+  const refreshMoves = useCallback(() => {
+    setMovVer((v) => v + 1);
+    const id = drawerIdRef.current;
+    if (id != null) carregarHistorico(id).catch(quietError);
+  }, [carregarHistorico, quietError]);
+
+  const reloadLocais = useCallback(() => api.locais().then(setLocaisExtra), []);
+  const reloadBackup = useCallback(() => api.backupStatus().then(setBackup), []);
+
+  /** Recarga completa (ao entrar e ao focar a janela). */
+  const reload = useCallback(() => {
+    refreshMoves();
+    reloadLocais().catch(quietError);
+    reloadBackup().catch(quietError);
+    return reloadLight();
+  }, [reloadLight, refreshMoves, reloadLocais, reloadBackup, quietError]);
 
   /** Lista de levantamentos (Relatórios) e nome do setor (impressões): mudam pouco. */
   const reloadLevs = useCallback(() => api.levantamentos().then(setLevs), []);
@@ -355,15 +426,25 @@ export default function App() {
       } catch (err) {
         handleApiError(err);
       } finally {
-        reloadMovements().catch(quietError);
+        refreshMoves();
       }
     },
-    [run, upsertItem, toast, handleApiError, reloadMovements, quietError]
+    [run, upsertItem, toast, handleApiError, refreshMoves]
   );
   const undoAction = useCallback(
     (ids: number[]): ToastAction => ({ label: 'Desfazer', run: () => undoLast(ids) }),
     [undoLast]
   );
+
+  // Histórico do drawer: carrega ao abrir (ou trocar de item) e some ao fechar
+  useEffect(() => {
+    if (drawerId == null) {
+      histSeq.current += 1;
+      setHist(null);
+    } else if (histRef.current?.itemId !== drawerId) {
+      carregarHistorico(drawerId).catch(quietError);
+    }
+  }, [drawerId, carregarHistorico, quietError]);
 
   // Sessão inicial
   useEffect(() => {
@@ -456,23 +537,6 @@ export default function App() {
 
   // ---- mutações ----
 
-  const synthMove = (item: Item, delta: number, note: string, who: string, ts: number): Movement => ({
-    id: tempId.current--,
-    itemId: item.id,
-    kind: 'mov',
-    delta,
-    dDefeito: 0,
-    dDescarte: 0,
-    location: '',
-    levId: lev?.id ?? null,
-    note,
-    who,
-    ts,
-    item: item.name,
-    category: item.category,
-    unit: item.unit,
-  });
-
   const adjust = useCallback(
     (item: Item, delta: number, note = '') => {
       const next = Math.max(0, item.qty + delta);
@@ -491,7 +555,7 @@ export default function App() {
       const req = api.adjust(item.id, delta, note);
       adjustChain.current.set(item.id, req.catch(() => {}));
       req
-        .then(({ item: serverItem, realDelta }) => {
+        .then(({ item: serverItem, movement }) => {
           epoch.current += 1;
           // guarda o snapshot mais novo do servidor (respostas podem chegar fora de ordem)
           const known = freshest.current.get(serverItem.id);
@@ -505,12 +569,8 @@ export default function App() {
             const latest = freshest.current.get(serverItem.id) ?? serverItem;
             setItems((prev) => prev.map((it) => (it.id === latest.id ? latest : it)));
           }
-          if (realDelta !== 0) {
-            setMovements((prev) => [
-              synthMove(serverItem, realDelta, note, user?.name ?? 'você', serverItem.updatedAt),
-              ...prev,
-            ]);
-          }
+          // a movimentação gravada (com o id real: o Desfazer e o histórico batem com o servidor)
+          if (movement) addMove(movement);
         })
         .catch((err) => {
           epoch.current += 1;
@@ -519,7 +579,7 @@ export default function App() {
           reload().catch(() => {});
         });
     },
-    [toast, user, handleApiError, reload, lev, undoAction, flashItem] // lev: synthMove grava o levId atual
+    [toast, handleApiError, reload, undoAction, flashItem, addMove]
   );
 
   const rememberLocation = useCallback((loc: string) => {
@@ -535,7 +595,7 @@ export default function App() {
         if (req.mode === 'somar') {
           const { item, movement } = await run(() => api.registrar(req.item.id, req.data));
           upsertItem(item);
-          setMovements((prev) => [movement, ...prev]);
+          addMove(movement);
           rememberLocation(req.data.location);
           toast(registroToast(item, req.data, movement.location || req.data.location, false), 3200, undoAction([item.id]));
           return { ok: true, item };
@@ -545,7 +605,7 @@ export default function App() {
         rememberLocation(req.data.location);
         const d = { uso: req.data.qty, defeito: req.data.qtyDefeito, descarte: req.data.qtyDescarte };
         toast(registroToast(item, d, req.data.location, true), 3200, undoAction([item.id]));
-        reloadMovements().catch(quietError);
+        refreshMoves();
         return { ok: true, item };
       } catch (err) {
         if (err instanceof ApiError && err.status === 409 && err.code === 'duplicado' && err.data?.item) {
@@ -558,7 +618,7 @@ export default function App() {
         return { ok: false };
       }
     },
-    [run, upsertItem, rememberLocation, toast, reloadMovements, quietError, handleApiError, undoAction]
+    [run, upsertItem, rememberLocation, toast, addMove, refreshMoves, handleApiError, undoAction]
   );
 
   /** Envia (file) ou remove (null) a foto do item. Mini primeiro; a grande publica a foto. */
@@ -568,7 +628,7 @@ export default function App() {
         if (!file) {
           const { item, movement } = await run(() => api.deleteFoto(itemId));
           upsertItem(item);
-          if (movement) setMovements((prev) => [movement, ...prev]);
+          addMove(movement);
           toast('Foto removida');
           return true;
         }
@@ -578,7 +638,7 @@ export default function App() {
           return api.uploadFoto(itemId, grande, 'grande');
         });
         upsertItem(item);
-        setMovements((prev) => [movement, ...prev]);
+        addMove(movement);
         toast(`Foto salva · ${item.name}`);
         return true;
       } catch (err) {
@@ -587,7 +647,7 @@ export default function App() {
         return false;
       }
     },
-    [run, upsertItem, toast, handleApiError]
+    [run, upsertItem, toast, handleApiError, addMove]
   );
 
   const saveDrawer = useCallback(
@@ -596,14 +656,8 @@ export default function App() {
       try {
         const item = await run(() => api.updateItem(drawerId, patch));
         upsertItem(item);
-        // mantém o nome/categoria desnormalizados das movimentações em dia
-        setMovements((prev) =>
-          prev.map((m) =>
-            m.itemId === item.id ? { ...m, item: item.name, category: item.category, unit: item.unit } : m
-          )
-        );
         toast('Alterações salvas');
-        reloadMovements().catch(quietError); // traz o movimento 'edicao'
+        refreshMoves(); // traz o movimento 'edicao' (o PATCH devolve só o item)
         return { ok: true };
       } catch (err) {
         if (err instanceof ApiError && err.code === 'duplicado') {
@@ -614,7 +668,7 @@ export default function App() {
           // outra pessoa mudou o item: o drawer passa a mostrar o atual e pede para conferir
           const current = err.data.item as Item;
           upsertItem(current);
-          reloadMovements().catch(quietError);
+          refreshMoves();
           const campos = Array.isArray(err.data.campos) ? (err.data.campos as string[]) : [];
           return { ok: false, conflict: { item: current, campos } };
         }
@@ -622,7 +676,7 @@ export default function App() {
         return { ok: false };
       }
     },
-    [drawerId, run, upsertItem, toast, reloadMovements, quietError, handleApiError]
+    [drawerId, run, upsertItem, toast, refreshMoves, handleApiError]
   );
 
   // ---- empréstimos ----
@@ -634,9 +688,9 @@ export default function App() {
       setEmpOpen((cur) => (cur && cur.id === emp.id ? emp : cur));
       epoch.current += 1;
       reloadLight().catch(quietError);
-      reloadMovements().catch(quietError);
+      refreshMoves();
     },
-    [reloadLight, reloadMovements, quietError]
+    [reloadLight, refreshMoves, quietError]
   );
 
   const criarEmprestimo = useCallback(
@@ -818,14 +872,14 @@ export default function App() {
           3600,
           r.alterados ? undoAction(r.items.map((i) => i.id)) : undefined
         );
-        reloadMovements().catch(quietError);
+        refreshMoves();
         return true;
       } catch (err) {
         handleApiError(err);
         return false;
       }
     },
-    [selected, run, upsertItem, setSelecting, toast, undoAction, reloadMovements, quietError, handleApiError]
+    [selected, run, upsertItem, setSelecting, toast, undoAction, refreshMoves, handleApiError]
   );
 
   const saveEstado = useCallback(
@@ -834,7 +888,7 @@ export default function App() {
       try {
         const { item, movement } = await run(() => api.estado(estadoId, data));
         upsertItem(item);
-        if (movement) setMovements((prev) => [movement, ...prev]);
+        addMove(movement);
         toast(
           movement
             ? `${item.name}: ${item.qty} bons · ${item.qtyDefeito} defeito · ${item.qtyDescarte} descarte`
@@ -847,14 +901,14 @@ export default function App() {
         if (err instanceof ApiError && err.code === 'alterado' && err.data?.item) {
           const current = err.data.item as Item;
           upsertItem(current);
-          reloadMovements().catch(quietError);
+          refreshMoves();
           return { ok: false, conflict: current };
         }
         handleApiError(err);
         return { ok: false };
       }
     },
-    [estadoId, run, upsertItem, toast, handleApiError, reloadMovements, quietError, undoAction]
+    [estadoId, run, upsertItem, toast, handleApiError, addMove, refreshMoves, undoAction]
   );
 
   const startLev = useCallback(
@@ -939,23 +993,20 @@ export default function App() {
   const openDrawer = useCallback(
     (it: Item) => {
       if (drawerIdRef.current !== it.id && !podeFecharDrawer()) return false;
-      setDrawerId(it.id);
-      reloadMovements().catch(quietError);
+      setDrawerId(it.id); // o histórico do item vem pelo efeito do drawerId
       return true;
     },
-    [reloadMovements, quietError, podeFecharDrawer]
+    [podeFecharDrawer]
   );
 
   const goView = useCallback(
     (v: View) => {
       setView(v);
       if (v === 'emprestimos') reloadLight().catch(quietError);
-      if (v === 'relatorios') {
-        reloadMovements().catch(quietError);
-        reloadLevs().catch(quietError);
-      }
+      // Relatórios busca o próprio período ao abrir
+      if (v === 'relatorios') reloadLevs().catch(quietError);
     },
-    [reloadMovements, reloadLevs, reloadLight, quietError]
+    [reloadLevs, reloadLight, quietError]
   );
 
   /** Código lido (foto, digitado ou QR do app): abre o item ou filtra a lista. */
@@ -1060,7 +1111,9 @@ export default function App() {
     setHasUsers(true);
     setItems([]);
     setLoaded(false);
-    setMovements([]);
+    setHist(null);
+    setLocaisExtra([]);
+    setBackup(null);
     setLevAtual({ levantamento: null, andamento: null });
     setPop(null);
     setRegistrar(null);
@@ -1079,7 +1132,7 @@ export default function App() {
   const defectCount = useMemo(() => items.filter(hasDefect).length, [items]);
   const discardCount = useMemo(() => items.filter(toDiscard).length, [items]);
   const categories = useMemo(() => categoryOptions(items), [items]);
-  const locations = useMemo(() => locationOptions(items, movements), [items, movements]);
+  const locations = useMemo(() => locationOptions(items, locaisExtra), [items, locaisExtra]);
   const warnings = useMemo(() => tomboWarnings(items), [items]);
   const levStats = useMemo(() => {
     let tipos = 0;
@@ -1185,7 +1238,7 @@ export default function App() {
 
   const popItem = pop ? items.find((i) => i.id === pop.itemId) : undefined;
   const drawerItem = drawerId != null ? items.find((i) => i.id === drawerId) : undefined;
-  const drawerHistory = drawerId != null ? movements.filter((m) => m.itemId === drawerId) : [];
+  const drawerHist = drawerId != null && hist?.itemId === drawerId ? hist : null;
   const estadoItem = estadoId != null ? items.find((i) => i.id === estadoId) : undefined;
   const andamentoOpen = levModal?.kind === 'andamento' && !!lev && lev.id === levModal.levId;
   const overlayOpen = andamentoOpen || levModal?.kind === 'encerrar' || !!resumoLev || !!userModal || iniciarOpen;
@@ -1211,6 +1264,8 @@ export default function App() {
           onMembros={() => setUserModal('membros')}
           onTrocarSenha={() => setUserModal('senha')}
           onNomeSetor={() => setUserModal('setor')}
+          onBackup={() => setUserModal('backup')}
+          backupAviso={backup?.aviso ?? null}
           onLogout={logout}
         />
         <main className="main" key={view}>
@@ -1413,7 +1468,8 @@ export default function App() {
               </PageHeader>
               <RelatoriosView
                 items={items}
-                movements={movements}
+                versao={movVer}
+                onError={handleApiError}
                 period={reportPeriod}
                 onPeriod={setReportPeriod}
                 lev={lev}
@@ -1450,7 +1506,10 @@ export default function App() {
           <ItemDrawer
             key={`drawer-${drawerItem.id}`}
             item={drawerItem}
-            history={drawerHistory}
+            history={drawerHist?.moves ?? []}
+            historyLoading={drawerHist ? drawerHist.carregando : true}
+            historyMore={!!drawerHist?.mais}
+            onMoreHistory={() => carregarHistorico(drawerItem.id, true).catch(handleApiError)}
             categories={categories}
             locations={locations}
             warnings={warnings.get(drawerItem.id) ?? []}
@@ -1641,6 +1700,17 @@ export default function App() {
               setUserModal(null);
               toast(`Nome do setor: ${v}`, 2800);
             }}
+            onClose={() => setUserModal(null)}
+            onAuthError={handleApiError}
+          />
+        )}
+        </Exit>
+        <Exit show={!!(userModal === 'backup')}>
+        {userModal === 'backup' && (
+          <BackupSheet
+            status={backup}
+            onStatus={setBackup}
+            onDone={(msg) => toast(msg, 3200)}
             onClose={() => setUserModal(null)}
             onAuthError={handleApiError}
           />

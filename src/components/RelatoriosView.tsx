@@ -1,14 +1,15 @@
-import { Fragment, useMemo, useState } from 'react';
-import type { Andamento, Item, Lev, Movement } from '../types';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import type { Andamento, Item, Lev, Movement, MovResumo } from '../types';
 import { kindLabel, moveSum, needsRepor, total } from '../types';
-import { downloads } from '../api';
+import { api, cursorDe, downloads } from '../api';
 import { REDUNDANT_NOTES, fmtDateTime, fmtDelta, fmtNum, moveDelta, moveDetail } from '../format';
 
 export type ShowFilter = 'falta' | 'defeito' | 'descarte';
 
 interface Props {
   items: Item[];
-  movements: Movement[];
+  /** muda a cada mutação ou foco da janela: recarrega os números e a lista do período */
+  versao: number;
   period: number; // 7 | 30 | 0 (tudo)
   onPeriod: (p: number) => void;
   /** levantamento aberto (se houver) e o andamento dele */
@@ -23,6 +24,8 @@ interface Props {
   onResumo: (lev: Lev) => void;
   /** cards "Em falta / Com defeito / Para descarte agora" levam ao Estoque já filtrado */
   onShow: (f: ShowFilter) => void;
+  /** erro ao carregar (401 → sessão expirada) */
+  onError: (err: unknown) => void;
 }
 
 const PERIODS = [
@@ -31,20 +34,13 @@ const PERIODS = [
   { label: 'Tudo', v: 0 },
 ];
 
+/** linhas mostradas por vez na lista */
 const PAGE = 25;
+/** movimentações pedidas ao servidor por vez (a lista não baixa o histórico inteiro) */
+const LOTE = 300;
+const TETO = 5000;
 
 const sumAll = moveSum;
-
-/**
- * Entradas/saídas do dia a dia: só kind 'mov' (pelo sinal) e o 'cadastro' fora de levantamento como
- * entrada. Registros do levantamento, zerar, mudanças de situação e edições não contam.
- * A quantidade soma os três baldes: "Registrar item" fora do levantamento com 5 bons + 2 com defeito
- * é uma entrada de 7, igual a cadastrar um item novo com as mesmas quantidades.
- */
-const isEntrada = (m: Movement) =>
-  (m.kind === 'mov' && sumAll(m) > 0) || (m.kind === 'cadastro' && m.levId == null && sumAll(m) > 0);
-const entradaQtd = sumAll;
-const isSaida = (m: Movement) => m.kind === 'mov' && sumAll(m) < 0;
 
 /** Cor da etiqueta do tipo de movimentação. */
 function kindTone(m: Movement): string {
@@ -71,7 +67,11 @@ interface MoveRow {
   zerados?: { count: number; sum: number };
 }
 
-function groupRows(moves: Movement[]): MoveRow[] {
+/**
+ * Agrupa os 'zerar' de cada levantamento numa linha. `totais` (do resumo do servidor) dá a contagem
+ * certa mesmo quando só parte dos 'zerar' já foi baixada.
+ */
+function groupRows(moves: Movement[], totais: Map<string, { itens: number; soma: number }>): MoveRow[] {
   const rows: MoveRow[] = [];
   const zerar = new Map<string, MoveRow>();
   for (const m of moves) {
@@ -90,6 +90,10 @@ function groupRows(moves: Movement[]): MoveRow[] {
     }
     rows.push({ key: String(m.id), m });
   }
+  for (const [k, row] of zerar) {
+    const t = totais.get(k);
+    if (t && row.zerados) row.zerados = { count: Math.max(t.itens, row.zerados.count), sum: t.itens >= row.zerados.count ? t.soma : row.zerados.sum };
+  }
   return rows;
 }
 
@@ -105,44 +109,102 @@ function rotuloDia(ts: number) {
   return d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: d.getFullYear() === h.getFullYear() ? undefined : 'numeric' });
 }
 
+/**
+ * Números (resumo do servidor) e lista do período, buscados aqui: só o período escolhido, em lotes.
+ * Ao mudar de período, limpa; numa recarga (versao), mantém o que já aparecia até chegar o novo.
+ */
+function usePeriodo(period: number, versao: number, onError: (err: unknown) => void) {
+  const [resumo, setResumo] = useState<MovResumo | null>(null);
+  const [moves, setMoves] = useState<Movement[]>([]);
+  const [temMais, setTemMais] = useState(false);
+  const [buscando, setBuscando] = useState(false);
+  const seq = useRef(0);
+  const desdeRef = useRef<number | undefined>(undefined);
+  const movesRef = useRef<Movement[]>([]);
+  movesRef.current = moves;
+  const periodRef = useRef(period);
+  const onErr = useRef(onError);
+  onErr.current = onError;
+
+  useEffect(() => {
+    const s = ++seq.current;
+    const mudouPeriodo = periodRef.current !== period;
+    periodRef.current = period;
+    if (mudouPeriodo) {
+      setResumo(null);
+      setMoves([]);
+      movesRef.current = [];
+    }
+    const desde = period ? Date.now() - period * 864e5 : undefined;
+    desdeRef.current = desde;
+    // recarga: traz de novo pelo menos o tanto que já estava carregado (a lista não "encolhe")
+    const quantos = Math.min(TETO, Math.max(LOTE, movesRef.current.length));
+    setBuscando(true);
+    Promise.all([api.movementsResumo(desde), api.movements({ desde, limit: quantos })])
+      .then(([r, m]) => {
+        if (s !== seq.current) return;
+        setResumo(r);
+        setMoves(m);
+        setTemMais(m.length === quantos);
+      })
+      .catch((err) => {
+        if (s === seq.current) onErr.current(err);
+      })
+      .finally(() => {
+        if (s === seq.current) setBuscando(false);
+      });
+  }, [period, versao]);
+
+  /** próximo lote (mais antigo) do mesmo período */
+  const buscarMais = () => {
+    const ultimo = movesRef.current[movesRef.current.length - 1];
+    if (!ultimo || buscando) return;
+    const s = seq.current;
+    setBuscando(true);
+    api
+      .movements({ desde: desdeRef.current, antes: cursorDe(ultimo), limit: LOTE })
+      .then((m) => {
+        if (s !== seq.current) return;
+        setMoves((prev) => {
+          const ids = new Set(prev.map((x) => x.id));
+          return [...prev, ...m.filter((x) => !ids.has(x.id))];
+        });
+        setTemMais(m.length === LOTE);
+      })
+      .catch((err) => {
+        if (s !== seq.current) return;
+        // não insiste sozinho (o efeito do "Mostrar mais" pediria de novo sem parar); a próxima
+        // recarga (foco, mudança) tenta outra vez
+        setTemMais(false);
+        onErr.current(err);
+      })
+      .finally(() => {
+        if (s === seq.current) setBuscando(false);
+      });
+  };
+
+  return { resumo, moves, temMais, buscando, buscarMais };
+}
+
 export function RelatoriosView(p: Props) {
-  const { items, movements, period, onPeriod } = p;
+  const { items, period, onPeriod, versao, onError } = p;
   const [limit, setLimit] = useState(PAGE);
+  const { resumo, moves, temMais, buscando, buscarMais } = usePeriodo(period, versao, onError);
+
+  const rows = useMemo(() => {
+    const totais = new Map((resumo?.zerados ?? []).map((z) => [String(z.levId ?? 'x'), z]));
+    return groupRows(moves, totais);
+  }, [moves, resumo]);
+
+  // "Mostrar mais" além do que já foi baixado: pede o próximo lote ao servidor
+  useEffect(() => {
+    if (rows.length < limit && temMais && !buscando) buscarMais();
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const data = useMemo(() => {
-    const cutoff = period ? Date.now() - period * 864e5 : 0;
-    const moves = movements.filter((m) => m.ts >= cutoff);
-
-    const movesIn = moves.filter(isEntrada);
-    const movesOut = moves.filter(isSaida);
-    const entradas = movesIn.reduce((a, m) => a + entradaQtd(m), 0);
-    const saidas = movesOut.reduce((a, m) => a - sumAll(m), 0);
-
-    const catTotals: Record<string, number> = {};
-    movesOut.forEach((m) => {
-      catTotals[m.category] = (catTotals[m.category] || 0) - sumAll(m);
-    });
-    const maxCat = Math.max(1, ...Object.values(catTotals));
-    const catBars = Object.entries(catTotals)
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, v]) => ({ name, value: v, pct: Math.round((v / maxCat) * 100) }));
-
-    // "mais movimentados": só entradas/saídas do dia a dia (kind 'mov')
-    const itemTotals = new Map<number, { name: string; in: number; out: number }>();
-    moves.forEach((m) => {
-      const q = sumAll(m);
-      if (m.kind !== 'mov' || q === 0) return;
-      const t = itemTotals.get(m.itemId) ?? { name: m.item, in: 0, out: 0 };
-      if (q > 0) t.in += q;
-      else t.out -= q;
-      itemTotals.set(m.itemId, t);
-    });
-    const topItems = [...itemTotals.entries()]
-      .map(([id, t]) => ({ id, name: t.name, total: t.in + t.out, in: t.in, out: t.out }))
-      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'pt-BR'))
-      .slice(0, 6);
-
-    const rows = groupRows(moves);
+    const maxCat = Math.max(1, ...(resumo?.porCategoria ?? []).map((c) => c.qtd));
+    const catBars = (resumo?.porCategoria ?? []).map((c) => ({ name: c.nome, value: c.qtd, pct: Math.round((c.qtd / maxCat) * 100) }));
+    const topItems = (resumo?.maisMovimentados ?? []).map((t) => ({ id: t.id, name: t.nome, in: t.entradas, out: t.saidas }));
     const lowCount = items.filter(needsRepor).length;
     const totalUnits = items.reduce((a, it) => a + total(it), 0);
     const defItems = items.filter((it) => it.qtyDefeito > 0);
@@ -151,13 +213,12 @@ export function RelatoriosView(p: Props) {
     const descUnits = descItems.reduce((a, it) => a + it.qtyDescarte, 0);
 
     return {
-      movesIn,
-      movesOut,
-      entradas,
-      saidas,
+      nIn: resumo?.nEntradas ?? 0,
+      nOut: resumo?.nSaidas ?? 0,
+      entradas: resumo?.entradas ?? 0,
+      saidas: resumo?.saidas ?? 0,
       catBars,
       topItems,
-      rows,
       lowCount,
       totalUnits,
       defCount: defItems.length,
@@ -165,14 +226,14 @@ export function RelatoriosView(p: Props) {
       defUnits,
       descUnits,
     };
-  }, [items, movements, period]);
+  }, [items, resumo]);
 
   const itens = (n: number) => `${n} ${n === 1 ? 'item' : 'itens'}`;
   const movs = (n: number) => `${n} ${n === 1 ? 'movimentação' : 'movimentações'}`;
 
   const statCards: { label: string; value: string; cls: string; sub: string; show?: ShowFilter }[] = [
-    { label: 'Entradas no período', value: `+${fmtNum(data.entradas)}`, cls: data.entradas ? 'green' : '', sub: movs(data.movesIn.length) },
-    { label: 'Saídas no período', value: `−${fmtNum(data.saidas)}`, cls: data.saidas ? 'red' : '', sub: movs(data.movesOut.length) },
+    { label: 'Entradas no período', value: `+${fmtNum(data.entradas)}`, cls: data.entradas ? 'green' : '', sub: movs(data.nIn) },
+    { label: 'Saídas no período', value: `−${fmtNum(data.saidas)}`, cls: data.saidas ? 'red' : '', sub: movs(data.nOut) },
     {
       label: 'Em falta agora',
       value: String(data.lowCount),
@@ -197,7 +258,10 @@ export function RelatoriosView(p: Props) {
     { label: 'Itens cadastrados', value: String(items.length), cls: '', sub: `${fmtNum(data.totalUnits)} unidades somadas` },
   ];
 
-  const shown = data.rows.slice(0, limit);
+  const shown = rows.slice(0, limit);
+  const nRegistros = resumo ? Math.max(resumo.registros, rows.length) : rows.length;
+  // ainda há linhas: já baixadas e escondidas, ou no servidor
+  const restantes = temMais ? Math.max(nRegistros - shown.length, 1) : Math.max(rows.length - shown.length, 0);
 
   return (
     <div>
@@ -219,6 +283,20 @@ export function RelatoriosView(p: Props) {
         ))}
       </div>
 
+      {!resumo ? (
+        <div className="relat-loading" aria-busy="true" aria-label="Carregando relatórios">
+          <div className="stat-grid">
+            {statCards.map((c) => (
+              <div key={c.label} className="stat-sk sk-card">
+                <span className="sk sk-line w40" />
+                <span className="sk sk-line w25 tall" />
+                <span className="sk sk-line w70" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+      <>
       <div className="stat-grid">
         {statCards.map((c) => {
           const body = (
@@ -290,7 +368,7 @@ export function RelatoriosView(p: Props) {
       <div className="moves-card">
         <div className="moves-head">
           <div className="moves-title">Movimentações no período</div>
-          <div className="moves-count">{data.rows.length} registros</div>
+          <div className="moves-count">{fmtNum(nRegistros)} {nRegistros === 1 ? 'registro' : 'registros'}</div>
         </div>
         {shown.length > 0 ? (
           shown.map(({ key, m, zerados }, i) => {
@@ -322,12 +400,19 @@ export function RelatoriosView(p: Props) {
         ) : (
           <div className="moves-empty">Sem movimentações no período.</div>
         )}
-        {data.rows.length > limit && (
-          <button type="button" className="moves-more" onClick={() => setLimit((l) => l + PAGE)}>
-            Mostrar mais ({data.rows.length - limit} restantes)
+        {restantes > 0 && (
+          <button
+            type="button"
+            className="moves-more"
+            disabled={buscando && rows.length <= limit}
+            onClick={() => setLimit((l) => l + PAGE)}
+          >
+            {buscando && rows.length <= limit ? 'Carregando…' : `Mostrar mais (${fmtNum(restantes)} restantes)`}
           </button>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }

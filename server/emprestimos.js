@@ -3,7 +3,7 @@
 // voltam para "em uso" ou "com defeito" na devolução; o total do item continua contando o que está fora.
 import { db } from './db.js';
 import { stmts, itemRow, recordMovement } from './model.js';
-import { adConfig, adConfigurado, buscarAD, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
+import { adConfig, adConfigurado, adPulado, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
 import { normalizeName } from './normalize.js';
 
 export const TIPOS_PESSOA = ['estudante', 'professor', 'funcionario', 'outro'];
@@ -255,11 +255,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       let aviso = null;
       const configurado = adConfigurado();
       if (configurado && termo.length >= 2) {
-        try {
-          ad = await buscarAD(termo, req.query.tipo ? 40 : 20);
-        } catch (err) {
-          aviso = err.muitos ? err.message : explicarErroAd(err);
-        }
+        // AD fora do ar ou senha recusada: o disjuntor responde na hora (só as pessoas daqui + aviso)
+        ({ resultados: ad, aviso } = await buscarADComAviso(termo, req.query.tipo ? 40 : 20));
       }
       // junta: quem veio do AD e já existe aqui fica com o id local
       const porLogin = new Map(locais.filter((p) => p.login).map((p) => [p.login.toLowerCase(), p]));
@@ -277,7 +274,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
 
   // ---------- configuração do AD ----------
 
-  api.get('/ad/config', (_req, res) => res.json(adConfig()));
+  // suspenso: aviso quando as buscas estão pulando o AD (sem resposta ou senha recusada), senão null
+  api.get('/ad/config', (_req, res) => res.json({ ...adConfig(), suspenso: adPulado() }));
   api.put(
     '/ad/config',
     h((req, res) => {
@@ -288,7 +286,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       const travado = mudancaTravada(b);
       if (travado) throw new HttpError(400, travado, { code: 'ad_travado' });
       const { senhaApagada } = salvarAdConfig(b, req.user.name);
-      res.json({ ...adConfig(), senhaApagada });
+      res.json({ ...adConfig(), suspenso: adPulado(), senhaApagada });
     })
   );
   api.post(
