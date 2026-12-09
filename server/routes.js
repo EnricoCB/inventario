@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,13 +7,20 @@ import { db, getSetting, setSetting, FOTOS_DIR } from './db.js';
 import {
   hashPassword,
   verifyPassword,
+  verifyAgainstNothing,
   createSession,
   destroySession,
-  userForToken,
+  sessionForToken,
   readSessionToken,
   setSessionCookie,
   clearSessionCookie,
   requireAuth,
+  conferirLimite,
+  registrarFalha,
+  zerarFalhas,
+  LimiteError,
+  ipDe,
+  ehLocal,
 } from './auth.js';
 import { stmts, itemRow, levRow, MOVEMENT_SELECT, openLevantamento, recordMovement, saveUndo, undoStmts, UNDO_MS } from './model.js';
 import { normalizeName, cleanPatrimonios, mergePatrimonios, patrimonioLines } from './normalize.js';
@@ -45,7 +53,8 @@ const h = (fn) => async (req, res, next) => {
   try {
     await fn(req, res, next);
   } catch (err) {
-    if (err instanceof HttpError || err instanceof LevError) {
+    if (err instanceof LimiteError) res.setHeader('Retry-After', String(err.retryAfter));
+    if (err instanceof HttpError || err instanceof LevError || err instanceof LimiteError) {
       return res.status(err.status).json({ error: err.message, ...err.extra });
     }
     next(err);
@@ -154,10 +163,16 @@ function parseUserName(v) {
 const userStmts = {
   userByName: db.prepare('SELECT * FROM users WHERE name = ?'),
   userById: db.prepare('SELECT * FROM users WHERE id = ?'),
-  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?)'),
+  insertUser: db.prepare('INSERT INTO users (name, password_hash, created_at, criado_por) VALUES (?, ?, ?, ?)'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
-  listUsers: db.prepare('SELECT id, name, created_at AS createdAt FROM users ORDER BY name COLLATE NOCASE'),
+  listUsers: db.prepare(
+    `SELECT id, name, created_at AS createdAt, criado_por AS criadoPor,
+            senha_redefinida_por AS senhaRedefinidaPor, senha_redefinida_em AS senhaRedefinidaEm
+     FROM users ORDER BY name COLLATE NOCASE`
+  ),
   setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
+  marcarRedefinida: db.prepare('UPDATE users SET senha_redefinida_por = ?, senha_redefinida_em = ? WHERE id = ?'),
+  avisoVisto: db.prepare('UPDATE users SET senha_aviso_visto_em = ? WHERE id = ?'),
   deleteSessionsOf: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
   deleteOtherSessions: db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?'),
 };
@@ -174,42 +189,110 @@ function sendXlsx(res, buf, filename) {
 
 // ---------- auth ----------
 
+/**
+ * Confere uma senha com limite de tentativas (por IP e por nome; ver auth.js). Errada → registra a
+ * falha e devolve false, ou lança LimiteError (429) se a falha bloqueou. Certa → zera as falhas.
+ * `user` null (nome inexistente) confere contra um hash falso, para levar o mesmo tempo.
+ */
+async function conferirSenha(req, nome, user, senha) {
+  const chaves = [`ip:${ipDe(req)}`, `nome:${normalizeName(nome)}`];
+  conferirLimite(chaves);
+  const ok = user ? await verifyPassword(senha, user.password_hash) : await verifyAgainstNothing(senha);
+  if (ok) {
+    zerarFalhas(chaves);
+    return true;
+  }
+  const espera = registrarFalha(chaves);
+  if (espera > 0) throw new LimiteError(espera);
+  return false;
+}
+
+// Primeiro acesso de outro aparelho (sem nenhum usuário): exige o código de 6 dígitos mostrado no
+// console do servidor. Da própria máquina (localhost) não precisa. Gerado uma vez por partida.
+let codigoPrimeiroAcesso = null;
+/** Código para o console na partida; null se já há usuários. */
+export function codigoDePrimeiroAcesso() {
+  if (userStmts.countUsers.get().n > 0) return null;
+  codigoPrimeiroAcesso ??= String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  return codigoPrimeiroAcesso;
+}
+const codigoConfere = (v) => {
+  const esperado = codigoDePrimeiroAcesso();
+  const dado = String(v ?? '').replace(/\D/g, '');
+  if (!esperado || dado.length !== esperado.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(dado), Buffer.from(esperado));
+};
+
 api.get('/auth/me', (req, res) => {
-  const user = userForToken(readSessionToken(req));
+  const token = readSessionToken(req);
+  const s = sessionForToken(token);
+  if (s?.renovar != null) setSessionCookie(res, token, s.renovar);
+  const user = s ? { id: s.id, name: s.name } : null;
   const hasUsers = userStmts.countUsers.get().n > 0;
-  res.json({ user, hasUsers });
+  // sem usuários: a tela de primeiro acesso pede o código quando o aparelho não é o próprio servidor
+  res.json({ user, hasUsers, ...(hasUsers ? {} : { precisaCodigo: !ehLocal(req) }) });
 });
 
 /** Só no primeiro acesso (nenhum usuário). Depois, contas novas são criadas em POST /users. */
 api.post(
   '/auth/register',
-  h((req, res) => {
+  h(async (req, res) => {
     const name = parseUserName(req.body?.name);
     const password = parseNewPassword(req.body?.password);
+    if (userStmts.countUsers.get().n > 0) {
+      throw new HttpError(403, 'Peça a alguém da equipe para criar seu acesso em Membros da equipe.', {
+        code: 'cadastro_fechado',
+      });
+    }
+    if (!ehLocal(req)) {
+      const chaves = [`ip:${ipDe(req)}`];
+      conferirLimite(chaves);
+      if (!codigoConfere(req.body?.codigo)) {
+        const espera = registrarFalha(chaves);
+        if (espera > 0) throw new LimiteError(espera);
+        throw new HttpError(
+          403,
+          'Código de configuração incorreto. Ele aparece na janela do servidor, onde o app foi iniciado.',
+          { code: 'codigo_invalido' }
+        );
+      }
+      zerarFalhas(chaves);
+    }
+    const hash = await hashPassword(password);
     const id = db.transaction(() => {
       if (userStmts.countUsers.get().n > 0) {
         throw new HttpError(403, 'Peça a alguém da equipe para criar seu acesso em Membros da equipe.', {
           code: 'cadastro_fechado',
         });
       }
-      return userStmts.insertUser.run(name, hashPassword(password), Date.now()).lastInsertRowid;
+      return userStmts.insertUser.run(name, hash, Date.now(), '').lastInsertRowid;
     })();
+    codigoPrimeiroAcesso = null;
     setSessionCookie(res, createSession(id));
     res.json({ user: { id, name } });
   })
 );
 
-api.post('/auth/login', (req, res) => {
-  const name = String(req.body?.name ?? '').trim();
-  const password = String(req.body?.password ?? '');
-  const user = userStmts.userByName.get(name);
-  if (!user || !verifyPassword(password, user.password_hash)) {
-    return res.status(401).json({ error: 'Nome ou senha incorretos' });
-  }
-  const token = createSession(user.id);
-  setSessionCookie(res, token);
-  res.json({ user: { id: user.id, name: user.name } });
-});
+api.post(
+  '/auth/login',
+  h(async (req, res) => {
+    const name = String(req.body?.name ?? '').trim().slice(0, 120);
+    const password = String(req.body?.password ?? '').slice(0, 1000);
+    const user = userStmts.userByName.get(name) ?? null;
+    if (!(await conferirSenha(req, name, user, password))) {
+      throw new HttpError(401, 'Nome ou senha incorretos');
+    }
+    const token = createSession(user.id);
+    setSessionCookie(res, token);
+    // senha redefinida por outra pessoa desde o último aviso: avisa uma vez, neste login
+    let avisoSenha = null;
+    if (user.senha_redefinida_em && !(user.senha_aviso_visto_em >= user.senha_redefinida_em)) {
+      avisoSenha = { por: user.senha_redefinida_por, em: user.senha_redefinida_em };
+      userStmts.avisoVisto.run(Date.now(), user.id);
+    }
+    res.json({ user: { id: user.id, name: user.name }, avisoSenha });
+  })
+);
 
 api.post('/auth/logout', (req, res) => {
   destroySession(readSessionToken(req));
@@ -227,51 +310,72 @@ api.get('/users', (_req, res) => {
   res.json(userStmts.listUsers.all());
 });
 
-/** Cria membro sem abrir sessão nem trocar o cookie de quem criou. */
+/** Cria membro sem abrir sessão nem trocar o cookie de quem criou. Guarda quem criou. */
 api.post(
   '/users',
-  h((req, res) => {
+  h(async (req, res) => {
     const name = parseUserName(req.body?.name);
     const password = parseNewPassword(req.body?.password);
     if (userStmts.userByName.get(name)) {
       throw new HttpError(409, 'Já existe um usuário com esse nome', { code: 'usuario_existe' });
     }
+    const hash = await hashPassword(password);
     const now = Date.now();
-    const id = userStmts.insertUser.run(name, hashPassword(password), now).lastInsertRowid;
-    res.status(201).json({ id, name, createdAt: now });
+    const id = db.transaction(() => {
+      if (userStmts.userByName.get(name)) {
+        throw new HttpError(409, 'Já existe um usuário com esse nome', { code: 'usuario_existe' });
+      }
+      return userStmts.insertUser.run(name, hash, now, req.user.name).lastInsertRowid;
+    })();
+    res.status(201).json({ id, name, createdAt: now, criadoPor: req.user.name, senhaRedefinidaPor: '', senhaRedefinidaEm: null });
   })
 );
 
-/** Redefine a senha de OUTRO membro e encerra as sessões dele. */
+/**
+ * Redefine a senha de OUTRO membro: exige a senha de quem está redefinindo (minhaSenha), grava quem
+ * e quando (a pessoa é avisada no próximo login) e encerra as sessões dela.
+ */
 api.patch(
   '/users/:id/password',
-  h((req, res) => {
+  h(async (req, res) => {
     const target = userStmts.userById.get(parseId(req.params.id));
     if (!target) throw new HttpError(404, 'Usuário não encontrado');
     if (target.id === req.user.id) {
       throw new HttpError(400, 'Para a sua própria senha, use "Trocar minha senha"', { code: 'use_me_password' });
     }
     const password = parseNewPassword(req.body?.password);
+    const me = userStmts.userById.get(req.user.id);
+    const minha = String(req.body?.minhaSenha ?? '');
+    if (!minha) throw new HttpError(400, 'Digite a sua senha para confirmar', { code: 'confirmar_senha' });
+    // 400 (e não 401) para o front não tratar como sessão expirada
+    if (!(await conferirSenha(req, me.name, me, minha))) {
+      throw new HttpError(400, 'Sua senha não confere', { code: 'senha_incorreta' });
+    }
+    const hash = await hashPassword(password);
+    const now = Date.now();
     db.transaction(() => {
-      userStmts.setPassword.run(hashPassword(password), target.id);
+      userStmts.setPassword.run(hash, target.id);
+      userStmts.marcarRedefinida.run(req.user.name, now, target.id);
       userStmts.deleteSessionsOf.run(target.id);
     })();
-    res.json({ ok: true });
+    console.log(`Senha de ${target.name} redefinida por ${req.user.name} em ${new Date(now).toLocaleString('pt-BR')}`);
+    res.json({ ok: true, senhaRedefinidaPor: req.user.name, senhaRedefinidaEm: now });
   })
 );
 
 /** Troca a própria senha (exige a atual). Mantém esta sessão e encerra as outras. */
 api.patch(
   '/me/password',
-  h((req, res) => {
+  h(async (req, res) => {
     const me = userStmts.userById.get(req.user.id);
-    if (!verifyPassword(String(req.body?.current ?? ''), me.password_hash)) {
+    if (!(await conferirSenha(req, me.name, me, String(req.body?.current ?? '')))) {
       // 400 (e não 401) para o front não tratar como sessão expirada
       throw new HttpError(400, 'Senha atual incorreta', { code: 'senha_incorreta' });
     }
     const password = parseNewPassword(req.body?.password);
+    const hash = await hashPassword(password);
     db.transaction(() => {
-      userStmts.setPassword.run(hashPassword(password), me.id);
+      userStmts.setPassword.run(hash, me.id);
       userStmts.deleteOtherSessions.run(me.id, readSessionToken(req));
     })();
     res.json({ ok: true });

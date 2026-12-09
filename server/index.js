@@ -1,8 +1,9 @@
+import './tz.js'; // primeiro: fixa o fuso antes de qualquer data
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { api } from './routes.js';
+import { api, codigoDePrimeiroAcesso } from './routes.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -26,4 +27,11 @@ if (fs.existsSync(dist)) {
 const port = Number(process.env.PORT) || 3001;
 app.listen(port, () => {
   console.log(`Estoque TI — API em http://localhost:${port}`);
+  const codigo = codigoDePrimeiroAcesso();
+  if (codigo) {
+    // nenhum usuário ainda: quem abrir o app de outro aparelho precisa deste código para criar a
+    // primeira conta (na própria máquina, em http://localhost:PORTA, não precisa)
+    console.log(`Primeiro acesso: nenhum usuário cadastrado. Código de configuração: ${codigo}`);
+    console.log(`  (pedido só ao criar a primeira conta de outro aparelho; em http://localhost:${port} não precisa)`);
+  }
 });

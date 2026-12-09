@@ -10,6 +10,17 @@ export interface Member {
   id: number;
   name: string;
   createdAt: number;
+  /** quem criou a conta ('' = primeiro acesso ou conta antiga) */
+  criadoPor?: string;
+  /** última redefinição de senha feita por outra pessoa */
+  senhaRedefinidaPor?: string;
+  senhaRedefinidaEm?: number | null;
+}
+
+/** "Sua senha foi redefinida por X em dd/mm" — vem no login seguinte à redefinição. */
+export interface AvisoSenha {
+  por: string;
+  em: number;
 }
 
 export type Unit = 'un' | 'm' | 'cx' | 'pct';
@@ -54,6 +65,8 @@ export interface Movement {
   delta: number;
   dDefeito: number;
   dDescarte: number;
+  /** só no 'zerar': unidades que estavam emprestadas na abertura do levantamento (retrato, não variação) */
+  dEmprestado?: number;
   /** onde o material foi encontrado/registrado */
   location: string;
   /** levantamento aberto no momento do movimento (qualquer kind); fora de levantamento é null */
@@ -71,6 +84,9 @@ export interface Unidades {
   uso: number;
   defeito: number;
   descarte: number;
+  /** emprestado (fora, com alguém) — só nas posições do estoque; resumos antigos não têm */
+  emprestado?: number;
+  /** uso + defeito + descarte + emprestado */
   total: number;
 }
 
@@ -91,7 +107,7 @@ export interface Andamento {
   porPessoa: (Grupo & { who: string })[];
   /** nº de itens zerados ao iniciar */
   zerados: number;
-  /** zerados que seguem com total 0 */
+  /** zerados que seguem sem nada aqui (em uso + defeito + descarte = 0; o emprestado não conta) */
   aindaNaoEncontrados: number;
   /** posição atual dos itens com total > 0 */
   estoque: Unidades & { tipos: number };
@@ -108,7 +124,8 @@ export interface Resumo {
   registros: number;
   tiposRegistrados: number;
   zerados: number;
-  naoEncontrados: { id: number; name: string; category: string; antes: number }[];
+  /** antes = total na abertura (incl. emprestado); emprestadoAntes = quanto disso estava emprestado */
+  naoEncontrados: { id: number; name: string; category: string; antes: number; emprestadoAntes?: number }[];
 }
 
 export interface Lev {
@@ -271,6 +288,10 @@ export function kindLabel(m: Pick<Movement, 'kind' | 'delta'> & Partial<Pick<Mov
 /** Tudo que a SERTI tem do item: em uso + defeito + descarte + emprestado (fora, mas é nosso). */
 export const total = (it: Pick<Item, 'qty' | 'qtyDefeito' | 'qtyDescarte'> & Partial<Pick<Item, 'qtyEmprestado'>>): number =>
   (it.qty ?? 0) + (it.qtyDefeito ?? 0) + (it.qtyDescarte ?? 0) + (it.qtyEmprestado ?? 0);
+
+/** O que está fisicamente na SERTI: em uso + defeito + descarte (sem o emprestado). */
+export const fisico = (it: Pick<Item, 'qty' | 'qtyDefeito' | 'qtyDescarte'>): number =>
+  (it.qty ?? 0) + (it.qtyDefeito ?? 0) + (it.qtyDescarte ?? 0);
 
 /** Abaixo do estoque mínimo (só "em condições de uso" conta). */
 export const isLow = (it: Item): boolean => it.min != null && it.qty < it.min;
@@ -540,7 +561,14 @@ export interface AdConfig {
   attrMatricula: string;
   attrSetor: string;
   ignorarCertificado: boolean;
+  /** campos que a tela não muda (variável de ambiente ou travados pela senha do ambiente) */
   doAmbiente: string[];
+  /** url/bindDn travados porque a senha vem de AD_BIND_PASSWORD */
+  travadoPelaSenha: string[];
+  alteradoPor: string;
+  alteradoEm: number | null;
+  /** só na resposta do salvar: a senha guardada foi apagada (servidor ou conta mudou) */
+  senhaApagada?: boolean;
 }
 
 /** "Atrasado há 3 dias" · "Vence hoje" · "Vence amanhã" · "Vence em 5 dias" · "Devolvido em 12/12" */

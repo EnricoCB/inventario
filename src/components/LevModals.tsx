@@ -39,10 +39,11 @@ function useZerar(levId: number, onAuthError: (err: unknown) => void): Movement[
 
 // ---------- blocos comuns ----------
 
-/** Tipos · Bons · Com defeito · Para descarte · Total */
+/** Tipos · Bons · Com defeito · Para descarte · (Emprestado) · Total */
 function StatCells({ tipos, u }: { tipos: number; u: Unidades }) {
+  const emp = u.emprestado ?? 0;
   return (
-    <div className="lev-stats">
+    <div className={`lev-stats${emp > 0 ? ' com-emp' : ''}`}>
       <div className="sit-cell lev-stat-tipos">
         <div className="sit-label">Tipos de item</div>
         <div className="sit-value">{fmtNum(tipos)}</div>
@@ -59,6 +60,12 @@ function StatCells({ tipos, u }: { tipos: number; u: Unidades }) {
         <div className="sit-label">Para descarte</div>
         <div className="sit-value">{fmtNum(u.descarte)}</div>
       </div>
+      {emp > 0 && (
+        <div className="sit-cell emp on" title="Fora, com alguém (empréstimos em aberto): conta no total">
+          <div className="sit-label">Emprestado</div>
+          <div className="sit-value">{fmtNum(emp)}</div>
+        </div>
+      )}
       <div className="sit-cell lev-stat-total">
         <div className="sit-label">Total de unidades</div>
         <div className="sit-value">{fmtNum(u.total)}</div>
@@ -73,20 +80,38 @@ interface GroupRow extends Unidades {
   sub?: string;
 }
 
-/** Tabela compacta: nome (+ linha de apoio) | Bons | Defeito | Descarte | Total */
+/** Tabela compacta: nome (+ linha de apoio) | Bons | Defeito | Descarte | (Emprest.) | Total */
 function GroupTable({ title, nameLabel, rows, empty }: { title: string; nameLabel: string; rows: GroupRow[]; empty: string }) {
+  const comEmp = rows.some((r) => (r.emprestado ?? 0) > 0);
   return (
     <section className="lev-sec">
       <div className="lev-sec-title">{title}</div>
       {rows.length === 0 ? (
         <div className="lev-empty">{empty}</div>
       ) : (
-        <div className="grp-table" role="table" aria-label={title}>
+        <div className={`grp-table${comEmp ? ' com-emp' : ''}`} role="table" aria-label={title}>
           <div className="grp-row head" role="row">
             <span role="columnheader">{nameLabel}</span>
             <span role="columnheader">Bons</span>
-            <span role="columnheader">Defeito</span>
-            <span role="columnheader">Descarte</span>
+            {comEmp ? (
+              // 5 colunas no celular: rótulos curtos (o inteiro fica no title / leitor de tela)
+              <>
+                <span role="columnheader" title="Com defeito" aria-label="Com defeito">
+                  <span className="only-desktop">Defeito</span><span className="only-mobile">Def.</span>
+                </span>
+                <span role="columnheader" title="Para descarte" aria-label="Para descarte">
+                  <span className="only-desktop">Descarte</span><span className="only-mobile">Desc.</span>
+                </span>
+                <span role="columnheader" title="Emprestado" aria-label="Emprestado">
+                  <span className="only-desktop">Emprest.</span><span className="only-mobile">Emp.</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <span role="columnheader">Defeito</span>
+                <span role="columnheader">Descarte</span>
+              </>
+            )}
             <span role="columnheader">Total</span>
           </div>
           {rows.map((r) => (
@@ -98,6 +123,9 @@ function GroupTable({ title, nameLabel, rows, empty }: { title: string; nameLabe
               <span role="cell" className="grp-num">{fmtNum(r.uso)}</span>
               <span role="cell" className={`grp-num${r.defeito ? ' amber' : ' dim'}`}>{fmtNum(r.defeito)}</span>
               <span role="cell" className={`grp-num${r.descarte ? ' neutral' : ' dim'}`}>{fmtNum(r.descarte)}</span>
+              {comEmp && (
+                <span role="cell" className={`grp-num${r.emprestado ? ' emp' : ' dim'}`}>{fmtNum(r.emprestado ?? 0)}</span>
+              )}
               <span role="cell" className="grp-num total">{fmtNum(r.total)}</span>
             </div>
           ))}
@@ -123,7 +151,10 @@ function NaoEncontradosList({ list, title, hint }: { list: NaoEncontrado[]; titl
           <div key={n.id} className="nf-row">
             <span className="nf-name">{n.name}</span>
             <span className="nf-cat">{n.category}</span>
-            <span className="nf-antes">antes: {fmtNum(n.antes)}</span>
+            <span className="nf-antes">
+              antes: {fmtNum(n.antes)}
+              {(n.emprestadoAntes ?? 0) > 0 && <> ({fmtNum(n.emprestadoAntes ?? 0)} emprestado)</>}
+            </span>
           </div>
         ))}
       </div>

@@ -1,6 +1,7 @@
 // Carrega dados de demonstração (itens nas categorias novas, com defeito/descarte, locais e tombos).
 // Uso: npm run seed        — só executa se o banco estiver vazio
 //      npm run seed -- --force  — apaga movimentações, levantamentos e itens e recarrega
+import './tz.js'; // primeiro: fixa o fuso antes de qualquer data
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, FOTOS_DIR } from './db.js';

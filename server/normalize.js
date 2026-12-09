@@ -69,6 +69,9 @@ export function tomboKey(tombo) {
 export const itemTotal = (it) =>
   (it.qty ?? 0) + (it.qty_defeito ?? 0) + (it.qty_descarte ?? 0) + (it.qty_emprestado ?? 0);
 
+/** O que está fisicamente na SERTI: em uso + defeito + descarte (sem o emprestado). */
+export const itemFisico = (it) => (it.qty ?? 0) + (it.qty_defeito ?? 0) + (it.qty_descarte ?? 0);
+
 /**
  * Avisos de tombos para cada item (linhas do banco, snake_case):
  *  - "3 tombos para 4 un" quando há linhas de patrimônio e o nº não bate com o total;

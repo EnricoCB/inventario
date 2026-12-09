@@ -16,6 +16,16 @@ const initialsOf = (name: string) =>
 
 const byName = (a: Member, b: Member) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
 
+const dataCurta = (ms: number) => new Date(ms).toLocaleDateString('pt-BR');
+
+/** "desde 09/12/2026 · criado por Ana · senha redefinida por Ana em 10/12/2026" */
+function memberSub(m: Member): string {
+  const partes = [`desde ${dataCurta(m.createdAt)}`];
+  if (m.criadoPor) partes.push(`criado por ${m.criadoPor}`);
+  if (m.senhaRedefinidaEm) partes.push(`senha redefinida por ${m.senhaRedefinidaPor || '?'} em ${dataCurta(m.senhaRedefinidaEm)}`);
+  return partes.join(' · ');
+}
+
 /** 401 vai para o App (sessão expirada); o resto vira mensagem no próprio diálogo. */
 function errorText(err: unknown, onAuthError: (err: unknown) => void): string | null {
   if (err instanceof ApiError && err.status === 401) {
@@ -84,27 +94,41 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
   // redefinir senha
   const [resetId, setResetId] = useState<number | null>(null);
   const [resetPw, setResetPw] = useState('');
-  const [resetErr, setResetErr] = useState('');
+  /** a senha de quem está redefinindo (confirma que é a própria pessoa no aparelho) */
+  const [minhaPw, setMinhaPw] = useState('');
+  const [resetErr, setResetErr] = useState<{ campo: 'nova' | 'minha' | null; msg: string } | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
 
   const openReset = (id: number | null) => {
     setResetId(id);
     setResetPw('');
-    setResetErr('');
+    setMinhaPw('');
+    setResetErr(null);
   };
 
   const doReset = async (m: Member) => {
     if (resetBusy) return;
-    if (resetPw.length < MIN_PASSWORD) return setResetErr(`A senha deve ter pelo menos ${MIN_PASSWORD} caracteres`);
+    if (resetPw.length < MIN_PASSWORD) return setResetErr({ campo: 'nova', msg: `A senha deve ter pelo menos ${MIN_PASSWORD} caracteres` });
+    if (!minhaPw) return setResetErr({ campo: 'minha', msg: 'Digite a sua senha para confirmar' });
     setResetBusy(true);
-    setResetErr('');
+    setResetErr(null);
     try {
-      await api.resetPassword(m.id, resetPw);
+      const r = await api.resetPassword(m.id, resetPw, minhaPw);
       openReset(null);
-      setNotice(`Senha de ${m.name} redefinida. Os aparelhos em que ${m.name} estava conectado precisam entrar de novo.`);
+      setMembers((prev) =>
+        prev ? prev.map((x) => (x.id === m.id ? { ...x, senhaRedefinidaPor: r.senhaRedefinidaPor, senhaRedefinidaEm: r.senhaRedefinidaEm } : x)) : prev
+      );
+      setNotice(
+        `Senha de ${m.name} redefinida. Os aparelhos em que ${m.name} estava conectado precisam entrar de novo, ` +
+          `e no próximo login aparece o aviso de que você redefiniu a senha.`
+      );
     } catch (err) {
       const msg = errorText(err, onAuthError);
-      if (msg) setResetErr(msg);
+      if (msg) {
+        const campo = err instanceof ApiError && err.code === 'senha_incorreta' ? 'minha' : err instanceof ApiError && err.code === 'senha_curta' ? 'nova' : null;
+        setResetErr({ campo, msg });
+        if (campo === 'minha') setMinhaPw('');
+      }
     } finally {
       setResetBusy(false);
     }
@@ -114,7 +138,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
     <Sheet
       title="Membros da equipe"
       sub="Cada pessoa entra com o próprio nome e senha."
-      dirty={!!(name || pw || resetPw)}
+      dirty={!!(name || pw || resetPw || minhaPw)}
       onClose={onClose}
       footer={
         <>
@@ -145,7 +169,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
                       {m.name}
                       {m.id === me.id && <span className="member-you">você</span>}
                     </div>
-                    <div className="member-sub">desde {new Date(m.createdAt).toLocaleDateString('pt-BR')}</div>
+                    <div className="member-sub">{memberSub(m)}</div>
                   </div>
                   {m.id === me.id ? (
                     <span className="member-hint">use “Trocar minha senha”</span>
@@ -166,10 +190,21 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
                         value={resetPw}
                         onChange={setResetPw}
                         autoFocus
-                        invalid={!!resetErr}
+                        invalid={resetErr?.campo === 'nova'}
                         onEnter={() => doReset(m)}
                       />
-                      {resetErr && <div className="reg-error">{resetErr}</div>}
+                      <label className="field-label member-reset-minha" htmlFor={`reset-minha-${m.id}`}>
+                        Sua senha <span className="field-label-hint">para confirmar que é você, {me.name}</span>
+                      </label>
+                      <PasswordInput
+                        id={`reset-minha-${m.id}`}
+                        value={minhaPw}
+                        onChange={setMinhaPw}
+                        invalid={resetErr?.campo === 'minha'}
+                        onEnter={() => doReset(m)}
+                        autoComplete="current-password"
+                      />
+                      {resetErr && <div className="reg-error">{resetErr.msg}</div>}
                       <div className="member-reset-actions">
                         <button type="button" className="btn-cancel" onClick={() => openReset(null)}>Cancelar</button>
                         <button type="button" className="btn-save" disabled={resetBusy} onClick={() => doReset(m)}>

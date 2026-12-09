@@ -146,6 +146,12 @@ addColumn('items', 'foto_ts', 'INTEGER');
 export const FOTOS_DIR = path.join(DATA_DIR, 'fotos');
 fs.mkdirSync(FOTOS_DIR, { recursive: true });
 
+// Levantamento × empréstimos: no movimento 'zerar', quantas unidades estavam EMPRESTADAS na abertura
+// (retrato, não é variação: o que está emprestado não é zerado). "Antes" = em uso + defeito + descarte
+// zerados + este número, a mesma base do "contado" (total do item, que inclui o emprestado).
+// Movimentos antigos ficam com 0, como eram calculados antes.
+addColumn('movements', 'd_emprestado', 'INTEGER NOT NULL DEFAULT 0');
+
 // "Desfazer": retrato do item ANTES de cada mudança de quantidade (registro, +/−, alterar situação,
 // ações em lote). O desfazer devolve exatamente esses campos e apaga o movimento. Guardado por 1 dia.
 db.exec(`
@@ -226,6 +232,19 @@ addColumn('emprestimos', 'resp_nome', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_email', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_setor', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_login', "TEXT NOT NULL DEFAULT ''");
+
+// ---------- segurança (aditivo e idempotente) ----------
+// Sessões expiram (30 dias sem uso ou 180 desde o login): last_seen = último uso, tocado no máximo 1x
+// por hora. As sessões que já existiam ganham uma janela de uso a partir de agora; o limite de 180 dias
+// conta do login (created_at).
+addColumn('sessions', 'last_seen', 'INTEGER');
+db.prepare('UPDATE sessions SET last_seen = ? WHERE last_seen IS NULL').run(Date.now());
+// Trilha das contas: quem criou, quem redefiniu a senha e quando, e quando o aviso de "sua senha foi
+// redefinida" já foi mostrado à pessoa (no login seguinte).
+addColumn('users', 'criado_por', "TEXT NOT NULL DEFAULT ''");
+addColumn('users', 'senha_redefinida_por', "TEXT NOT NULL DEFAULT ''");
+addColumn('users', 'senha_redefinida_em', 'INTEGER');
+addColumn('users', 'senha_aviso_visto_em', 'INTEGER');
 
 // ---------- configurações ----------
 

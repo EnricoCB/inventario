@@ -223,6 +223,7 @@ export function ResponsavelSheet({
       title="Professor(a) responsável"
       sub={`#${emp.id} · ${emp.pessoa.nome}`}
       onClose={onClose}
+      escClose
       dirty={mudou}
       footer={
         <>
@@ -249,6 +250,22 @@ interface Linha {
   qtd: string;
   tombos: string[];
   tombosLivre: string;
+}
+
+/** Linhas → itens do POST, juntando as do mesmo item (soma a quantidade, une os tombos sem repetir). */
+export function juntarLinhas(linhas: Linha[]): { itemId: number; qtd: number; tombos: string }[] {
+  const out = new Map<number, { itemId: number; qtd: number; tombos: string[] }>();
+  for (const l of linhas) {
+    const tombos = [...l.tombos, ...l.tombosLivre.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean)];
+    const cur = out.get(l.itemId);
+    if (cur) {
+      cur.qtd += toCount(l.qtd);
+      for (const t of tombos) if (!cur.tombos.includes(t)) cur.tombos.push(t);
+    } else {
+      out.set(l.itemId, { itemId: l.itemId, qtd: toCount(l.qtd), tombos: [...new Set(tombos)] });
+    }
+  }
+  return [...out.values()].map((l) => ({ ...l, tombos: l.tombos.join(', ') }));
 }
 
 export function NovoEmprestimoSheet({
@@ -340,21 +357,21 @@ export function NovoEmprestimoSheet({
     if (!linhas.length) return setErro('Adicione ao menos um item.');
     for (const l of linhas) {
       const it = itemOf(l.itemId);
-      const q = toCount(l.qtd);
       if (!it) return setErro('Um dos itens não existe mais.');
-      if (q < 1) return setErro(`${it.name}: quantidade deve ser pelo menos 1.`);
-      if (q > it.qty) return setErro(`${it.name}: só há ${it.qty} ${it.unit} em condições de uso.`);
+      if (toCount(l.qtd) < 1) return setErro(`${it.name}: quantidade deve ser pelo menos 1.`);
+    }
+    // o mesmo item em mais de uma linha vira uma linha só (quantidades somadas, tombos juntos)
+    const itens = juntarLinhas(linhas);
+    for (const l of itens) {
+      const it = itemOf(l.itemId);
+      if (it && l.qtd > it.qty) return setErro(`${it.name}: só há ${it.qty} ${it.unit} em condições de uso.`);
     }
     setBusy(true);
     try {
       const ok = await onSubmit({
         pessoa: p,
         responsavel: p.tipo === 'estudante' ? responsavel : null,
-        itens: linhas.map((l) => ({
-          itemId: l.itemId,
-          qtd: toCount(l.qtd),
-          tombos: [...l.tombos, ...l.tombosLivre.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean)].join(', '),
-        })),
+        itens,
         prazo,
         finalidade: finalidade.trim(),
       });
@@ -658,9 +675,11 @@ export function EmprestimoDetalhe({
 
       <PessoaChip p={{ ...p, fonte: p.login ? 'ad' : 'manual' }} />
       <div className="pessoa-acoes">
-        {p.email && (
-          <button type="button" className="btn-secondary small" onClick={onCobrar}>
-            <Icon name="mail" size={15} /> {emp.estado === 'atrasado' ? 'Cobrar por e-mail' : 'E-mail'}
+        {/* sem e-mail do(a) estudante, a cobrança vai para o(a) professor(a) responsável */}
+        {(p.email || emp.responsavel?.email) && (
+          <button type="button" className="btn-secondary small" onClick={onCobrar} title={p.email ? p.email : `Para ${emp.responsavel?.nome}: ${emp.responsavel?.email}`}>
+            <Icon name="mail" size={15} />{' '}
+            {p.email ? (emp.estado === 'atrasado' ? 'Cobrar por e-mail' : 'E-mail') : 'E-mail ao(à) professor(a)'}
           </button>
         )}
         {p.telefone && (
@@ -937,13 +956,21 @@ export function TextoSheet({
 
 export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; onAuthError: (err: unknown) => void }) {
   const [cfg, setCfg] = useState<AdConfig | null>(null);
+  /** como está salvo no servidor: trocar o servidor ou a conta sem digitar a senha apaga a guardada */
+  const [salvo, setSalvo] = useState<AdConfig | null>(null);
   const [senha, setSenha] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [amostra, setAmostra] = useState('');
 
   useEffect(() => {
-    api.adConfig().then(setCfg).catch(onAuthError);
+    api
+      .adConfig()
+      .then((c) => {
+        setCfg(c);
+        setSalvo(c);
+      })
+      .catch(onAuthError);
   }, [onAuthError]);
 
   if (!cfg) {
@@ -955,6 +982,9 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
   }
   const travado = (k: string) => cfg.doAmbiente.includes(k);
   const set = (patch: Partial<AdConfig>) => setCfg({ ...cfg, ...patch });
+  // trocou o servidor ou a conta? a senha guardada não vai para o endereço novo: precisa digitar de novo
+  const trocouServidor = !!salvo && (cfg.url.trim() !== salvo.url || cfg.bindDn.trim() !== salvo.bindDn);
+  const semTls = /^ldap:\/\//i.test(cfg.url.trim());
 
   const salvar = async (testar: boolean) => {
     setBusy(true);
@@ -966,7 +996,12 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         ...(senha ? { senha } : {}),
       });
       setCfg(novo);
+      setSalvo(novo);
       setSenha('');
+      if (novo.senhaApagada) {
+        setMsg({ ok: false, t: 'O servidor ou a conta mudou e a senha guardada foi apagada. Digite a senha da conta de serviço e salve de novo.' });
+        return;
+      }
       if (testar) {
         const r = await api.testarAd(amostra.trim() || 'a');
         setMsg({ ok: true, t: `Conectado em ${r.ms} ms. ${r.exemplos.length ? `Exemplos: ${r.exemplos.join(', ')}` : 'Nenhuma pessoa achada com a busca de teste.'}` });
@@ -993,7 +1028,13 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         autoComplete="off"
         spellCheck={false}
       />
-      {travado(k) ? <div className="field-hint">Definido por variável de ambiente no servidor.</div> : hint && <div className="field-hint">{hint}</div>}
+      {cfg.travadoPelaSenha.includes(k) ? (
+        <div className="field-hint">Travado: a senha vem da variável AD_BIND_PASSWORD (para trocar, defina AD_URL e AD_BIND_DN).</div>
+      ) : travado(k) ? (
+        <div className="field-hint">Definido por variável de ambiente no servidor.</div>
+      ) : (
+        hint && <div className="field-hint">{hint}</div>
+      )}
     </div>
   );
 
@@ -1015,8 +1056,14 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         </>
       }
     >
+      {semTls && (
+        <div className="reg-notice" role="note">
+          Endereço <b>ldap://</b> (sem TLS): a senha da conta de serviço trafega sem criptografia na rede; prefira{' '}
+          <b>ldaps://</b> (porta 636).
+        </div>
+      )}
       <div className="ad-grid">
-        {campo('url', 'Servidor', 'ldap://dc01.escola.local', 'ldap://servidor:389 (rede interna) ou ldaps://servidor:636 (criptografado).')}
+        {campo('url', 'Servidor', 'ldap://dc01.escola.local', 'ldaps://servidor:636 (criptografado, recomendado) ou ldap://servidor:389.')}
         {campo('baseDn', 'Base de busca (Base DN)', 'DC=escola,DC=local', 'Onde procurar as pessoas. Pode ser só uma OU: OU=Usuarios,DC=escola,DC=local')}
         {campo('bindDn', 'Conta de serviço', 'CN=svc-estoque,OU=Servico,DC=escola,DC=local', 'Conta só de leitura. Também aceita usuario@escola.local.')}
         <div>
@@ -1027,10 +1074,16 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
             value={senha}
             disabled={travado('senha')}
             onChange={(e) => setSenha(e.target.value)}
-            placeholder={cfg.temSenha ? '•••••••• (guardada — deixe vazio para manter)' : 'senha'}
+            placeholder={cfg.temSenha && !trocouServidor ? '•••••••• (guardada — deixe vazio para manter)' : 'senha'}
             autoComplete="new-password"
           />
-          <div className="field-hint">Fica só no servidor; nunca volta para o navegador.</div>
+          {trocouServidor && cfg.temSenha && !senha ? (
+            <div className="field-hint warn" role="note">
+              Ao trocar o servidor ou a conta, digite a senha de novo (a guardada será apagada ao salvar).
+            </div>
+          ) : (
+            <div className="field-hint">Fica só no servidor; nunca volta para o navegador. Ao trocar o servidor ou a conta, digite a senha de novo.</div>
+          )}
         </div>
         {campo('estudantes', 'Quem é estudante', 'GG-Alunos; OU=Alunos', 'Nomes de grupos ou OUs (separados por ;). Basta aparecer no DN ou nos grupos da pessoa.')}
         {campo('professores', 'Quem é professor(a)', 'GG-Professores; OU=Professores', 'Quem não for nenhum dos dois aparece como funcionário(a).')}
@@ -1046,6 +1099,11 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         <input className="field-input" value={amostra} onChange={(e) => setAmostra(e.target.value)} placeholder="Um nome para testar (ex.: maria)" />
       </div>
       {msg && <div className={msg.ok ? 'ad-msg ok' : 'reg-error'} role="status">{msg.t}</div>}
+      {salvo?.alteradoEm && (
+        <div className="field-hint">
+          Última alteração: {salvo.alteradoPor || '—'}, em {new Date(salvo.alteradoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+        </div>
+      )}
     </Sheet>
   );
 }

@@ -1,4 +1,4 @@
-import type { AdConfig, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -112,17 +112,26 @@ export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
 
 export const api = {
   // auth
-  me: () => request<{ user: User | null; hasUsers: boolean }>('/auth/me'),
-  login: (name: string, password: string) => post<{ user: User }>('/auth/login', { name, password }),
-  /** Só funciona sem nenhum usuário (primeiro acesso); senão 403 'cadastro_fechado'. */
-  register: (name: string, password: string) => post<{ user: User }>('/auth/register', { name, password }),
+  /** precisaCodigo: sem usuários e o aparelho não é o próprio servidor → o primeiro acesso pede o código */
+  me: () => request<{ user: User | null; hasUsers: boolean; precisaCodigo?: boolean }>('/auth/me'),
+  /** 429 'muitas_tentativas' depois de 5 erros seguidos (por aparelho e por nome) */
+  login: (name: string, password: string) =>
+    post<{ user: User; avisoSenha: AvisoSenha | null }>('/auth/login', { name, password }),
+  /**
+   * Só funciona sem nenhum usuário (primeiro acesso); senão 403 'cadastro_fechado'. De outro aparelho
+   * exige o código de configuração do console do servidor (403 'codigo_invalido').
+   */
+  register: (name: string, password: string, codigo?: string) =>
+    post<{ user: User }>('/auth/register', { name, password, ...(codigo ? { codigo } : {}) }),
   logout: () => post<{ ok: true }>('/auth/logout'),
 
   // usuários
   users: () => request<Member[]>('/users'),
   /** Cria membro sem trocar a sessão de quem criou. */
   createUser: (name: string, password: string) => post<Member>('/users', { name, password }),
-  resetPassword: (id: number, password: string) => patch<{ ok: true }>(`/users/${id}/password`, { password }),
+  /** minhaSenha = a senha de quem está redefinindo (400 'senha_incorreta' se não confere) */
+  resetPassword: (id: number, password: string, minhaSenha: string) =>
+    patch<{ ok: true; senhaRedefinidaPor: string; senhaRedefinidaEm: number }>(`/users/${id}/password`, { password, minhaSenha }),
   changeMyPassword: (current: string, password: string) => patch<{ ok: true }>('/me/password', { current, password }),
 
   // configurações

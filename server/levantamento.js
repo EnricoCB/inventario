@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, DATA_DIR } from './db.js';
-import { stmts, levRow, openLevantamento, recordMovement, MOVEMENT_SELECT } from './model.js';
-import { itemTotal } from './normalize.js';
+import { stmts, levRow, openLevantamento, recordMovement, MOVEMENT_SELECT, ITEM_SELECT } from './model.js';
+import { itemTotal, itemFisico } from './normalize.js';
 import { compareCategory } from './vocab.js';
 import { collectPlanilha, planilhaBuffer, localDate, snapshotToJson, snapshotFromJson } from './export.js';
 
@@ -23,12 +23,17 @@ export const defaultTitulo = (d = new Date()) => `Levantamento de materiais — 
 
 const SEM_LOCAL = '(sem local)';
 
-const sumInto = (acc, uso, defeito, descarte) => {
+/** Soma nos baldes; `emprestado` só existe nas posições do estoque (registros não emprestam). */
+const sumInto = (acc, uso, defeito, descarte, emprestado = 0) => {
   acc.uso += uso;
   acc.defeito += defeito;
   acc.descarte += descarte;
-  acc.total += uso + defeito + descarte;
+  if ('emprestado' in acc) acc.emprestado += emprestado;
+  acc.total += uso + defeito + descarte + emprestado;
 };
+/** Posição do item: em uso, defeito, descarte e emprestado (fora, mas é da SERTI); total = itemTotal. */
+const sumItem = (acc, it) => sumInto(acc, it.qty, it.qty_defeito, it.qty_descarte, it.qty_emprestado ?? 0);
+const zeroPos = () => ({ uso: 0, defeito: 0, descarte: 0, emprestado: 0, total: 0 });
 
 function groupBy(rows, keyOf, init) {
   const map = new Map();
@@ -49,10 +54,18 @@ const zero = () => ({ registros: 0, uso: 0, defeito: 0, descarte: 0, total: 0 })
 const registrosStmt = db.prepare(
   `${MOVEMENT_SELECT} WHERE m.lev_id = ? AND m.kind = 'levantamento' ORDER BY m.ts DESC, m.id DESC`
 );
+/**
+ * Itens zerados ao abrir. antes = o total na abertura: o que foi zerado (em uso + defeito + descarte)
+ * + o que estava emprestado (d_emprestado), a mesma base do "contado" (itemTotal).
+ */
 const zeradosStmt = db.prepare(
-  `SELECT m.item_id AS itemId, -(m.delta + m.d_defeito + m.d_descarte) AS antes
+  `SELECT m.item_id AS itemId, -(m.delta + m.d_defeito + m.d_descarte) + m.d_emprestado AS antes,
+          m.d_emprestado AS emprestadoAntes
    FROM movements m WHERE m.lev_id = ? AND m.kind = 'zerar'`
 );
+
+/** Zerado ao abrir e, fisicamente, ainda nada (em uso + defeito + descarte = 0; o emprestado não conta). */
+const naoEncontrado = (it) => !!it && itemFisico(it) === 0;
 
 /** Andamento: o que já foi registrado no levantamento. */
 export function andamento(levId) {
@@ -63,12 +76,11 @@ export function andamento(levId) {
   const zerados = zeradosStmt.all(levId);
   let aindaNaoEncontrados = 0;
   for (const z of zerados) {
-    const it = stmts.itemById.get(z.itemId);
-    if (it && itemTotal(it) === 0) aindaNaoEncontrados += 1;
+    if (naoEncontrado(stmts.itemById.get(z.itemId))) aindaNaoEncontrados += 1;
   }
 
   // posição atual do estoque (registros + correções + entradas/saídas do dia a dia)
-  const estoque = { tipos: 0, uso: 0, defeito: 0, descarte: 0, total: 0 };
+  const estoque = { tipos: 0, ...zeroPos() };
   // por categoria = posição atual (bate com os cards e com o resumo do encerramento);
   // `registros` conta quantos registros do levantamento caíram em cada categoria
   const regsPorCat = new Map();
@@ -77,13 +89,13 @@ export function andamento(levId) {
   for (const it of stmts.allItems.all()) {
     if (itemTotal(it) === 0) continue;
     estoque.tipos += 1;
-    sumInto(estoque, it.qty, it.qty_defeito, it.qty_descarte);
+    sumItem(estoque, it);
     if (!cat.has(it.category)) {
-      cat.set(it.category, { categoria: it.category, ...zero(), registros: regsPorCat.get(it.category) ?? 0, tipos: 0 });
+      cat.set(it.category, { categoria: it.category, ...zero(), emprestado: 0, registros: regsPorCat.get(it.category) ?? 0, tipos: 0 });
     }
     const g = cat.get(it.category);
     g.tipos += 1;
-    sumInto(g, it.qty, it.qty_defeito, it.qty_descarte);
+    sumItem(g, it);
   }
 
   return {
@@ -108,30 +120,31 @@ export function andamento(levId) {
 export function buildResumo(levId) {
   const items = stmts.allItems.all();
   const and = andamento(levId);
-  const unidades = { uso: 0, defeito: 0, descarte: 0, total: 0 };
+  // mesma conta da prévia do front (resumoPreview) e da aba Resumo da planilha: tipos com algo,
+  // e o total soma em uso + defeito + descarte + emprestado
+  const unidades = zeroPos();
   const cat = new Map();
   const loc = new Map();
   let tipos = 0;
   for (const it of items) {
-    const total = itemTotal(it);
-    if (total === 0) continue;
+    if (itemTotal(it) === 0) continue;
     tipos += 1;
-    sumInto(unidades, it.qty, it.qty_defeito, it.qty_descarte);
+    sumItem(unidades, it);
     for (const [map, key, field] of [
       [cat, it.category, 'categoria'],
       [loc, it.location || SEM_LOCAL, 'local'],
     ]) {
-      if (!map.has(key)) map.set(key, { [field]: key, tipos: 0, uso: 0, defeito: 0, descarte: 0, total: 0 });
+      if (!map.has(key)) map.set(key, { [field]: key, tipos: 0, ...zeroPos() });
       const g = map.get(key);
       g.tipos += 1;
-      sumInto(g, it.qty, it.qty_defeito, it.qty_descarte);
+      sumItem(g, it);
     }
   }
   const naoEncontrados = zeradosStmt
     .all(levId)
     .map((z) => ({ z, it: stmts.itemById.get(z.itemId) }))
-    .filter(({ it }) => it && itemTotal(it) === 0)
-    .map(({ z, it }) => ({ id: it.id, name: it.name, category: it.category, antes: z.antes }))
+    .filter(({ it }) => naoEncontrado(it))
+    .map(({ z, it }) => ({ id: it.id, name: it.name, category: it.category, antes: z.antes, emprestadoAntes: z.emprestadoAntes }))
     .sort((a, b) => compareCategory(a.category, b.category) || a.name.localeCompare(b.name, 'pt-BR'));
 
   return {
@@ -157,7 +170,9 @@ export const startLevantamento = db.transaction((titulo, who) => {
   const levId = db
     .prepare('INSERT INTO levantamentos (titulo, started_at, started_by) VALUES (?, ?, ?)')
     .run(titulo, now, who).lastInsertRowid;
-  const items = db.prepare('SELECT * FROM items WHERE qty + qty_defeito + qty_descarte > 0 ORDER BY id').all();
+  // só o que está fisicamente aqui é zerado e recontado; o emprestado fica como está (volta na
+  // devolução) e é guardado no movimento para o "Antes × contado" comparar a mesma base
+  const items = db.prepare(`${ITEM_SELECT} WHERE i.qty + i.qty_defeito + i.qty_descarte > 0 ORDER BY i.id`).all();
   for (const it of items) {
     recordMovement({
       itemId: it.id,
@@ -165,6 +180,7 @@ export const startLevantamento = db.transaction((titulo, who) => {
       delta: -it.qty,
       dDefeito: -it.qty_defeito,
       dDescarte: -it.qty_descarte,
+      dEmprestado: it.qty_emprestado ?? 0,
       location: it.location,
       levId,
       note: 'Zerado para o levantamento',

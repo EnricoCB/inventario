@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useClosing, useSwipeDown } from './Motion';
 
@@ -14,6 +14,36 @@ interface Props {
   children: ReactNode;
   /** sheet aberto fora do controle do App (filtros, lote, leitor): o próprio Esc fecha */
   escClose?: boolean;
+}
+
+// ---- Esc com sheets empilhados ----
+// Uma pilha só para o módulo (ordem de abertura) e UM listener de captura no window: o Esc vai só
+// para o sheet de cima. Se ele fecha sozinho (escClose), fecha e o evento para ali
+// (stopImmediatePropagation: nem o de baixo nem o Esc do App veem). Se é um sheet controlado pelo
+// App, o evento segue para o closeTop do App — e nenhum sheet de baixo reage.
+interface NaPilha {
+  esc: boolean;
+  close: { current: () => void };
+}
+const pilha: NaPilha[] = [];
+
+function onEscGlobal(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return;
+  const topo = pilha[pilha.length - 1];
+  if (!topo || !topo.esc) return;
+  e.stopImmediatePropagation();
+  e.preventDefault();
+  topo.close.current();
+}
+
+function empilhar(entrada: NaPilha) {
+  if (pilha.length === 0) window.addEventListener('keydown', onEscGlobal, true);
+  pilha.push(entrada);
+  return () => {
+    const i = pilha.indexOf(entrada);
+    if (i >= 0) pilha.splice(i, 1);
+    if (pilha.length === 0) window.removeEventListener('keydown', onEscGlobal, true);
+  };
 }
 
 // ---- teclado virtual ----
@@ -70,19 +100,15 @@ function useKeyboardInset() {
 /** Bottom sheet no celular (< 700px), modal centralizado no desktop. */
 export function Sheet({ title, sub, onClose, dirty, wide, footer, children, escClose }: Props) {
   useKeyboardInset();
-  const closingNow = useClosing();
-  useEffect(() => {
-    // fechando (animação de saída): não segura mais o Esc, que é do que está embaixo
-    if (!escClose || closingNow) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation(); // captura: o Esc do App não fecha também o que está embaixo
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [escClose, onClose, closingNow]);
   const closing = useClosing();
+  // onClose num ref: o sheet entra na pilha uma vez (ao abrir), sem re-registrar a cada render
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    // fechando (animação de saída): sai da pilha; o Esc passa a ser do que está embaixo
+    if (closing) return;
+    return empilhar({ esc: !!escClose, close: closeRef });
+  }, [escClose, closing]);
   const swipe = useSwipeDown(onClose, !dirty);
   // portal no <body>: um ancestral animado (transform) não pode "prender" o position: fixed do sheet
   return createPortal(

@@ -3,7 +3,7 @@
 // voltam para "em uso" ou "com defeito" na devolução; o total do item continua contando o que está fora.
 import { db } from './db.js';
 import { stmts, itemRow, recordMovement } from './model.js';
-import { adConfig, adConfigurado, buscarAD, explicarErroAd, salvarAdConfig, testarAD } from './ad.js';
+import { adConfig, adConfigurado, buscarAD, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
 import { normalizeName } from './normalize.js';
 
 export const TIPOS_PESSOA = ['estudante', 'professor', 'funcionario', 'outro'];
@@ -285,8 +285,10 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       if (b.url && !/^ldaps?:\/\/[^\s]+$/i.test(String(b.url).trim())) {
         throw new HttpError(400, 'Endereço deve começar com ldap:// ou ldaps://', { code: 'url_invalida' });
       }
-      salvarAdConfig(b);
-      res.json(adConfig());
+      const travado = mudancaTravada(b);
+      if (travado) throw new HttpError(400, travado, { code: 'ad_travado' });
+      const { senhaApagada } = salvarAdConfig(b, req.user.name);
+      res.json({ ...adConfig(), senhaApagada });
     })
   );
   api.post(
@@ -348,22 +350,29 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         const empId = info.lastInsertRowid;
         const resp = resolverResponsavel(b.responsavel, pessoa, now);
         if (resp) q.responsavel.run({ ...respParams(resp), empId });
-        const somaPorItem = new Map();
         const partes = [];
+        // o mesmo item pode vir em mais de uma linha (ex.: uma por tombo): o item é relido a cada
+        // linha e já reflete a baixa das anteriores, então basta comparar com o que sobrou
+        const pedido = new Map(); // itemId → { antes: item como estava antes deste empréstimo, qtd }
         for (const l of linhas) {
           const itemId = Number.parseInt(l?.itemId, 10);
           const it = stmts.itemById.get(itemId);
           if (!it) throw new HttpError(404, 'Item não encontrado');
           const qtd = parseQtd(l.qtd, it.name);
           if (qtd < 1) throw new HttpError(400, `${it.name}: quantidade deve ser pelo menos 1`, { code: 'quantidade_invalida' });
-          const ja = somaPorItem.get(itemId) ?? 0;
-          if (it.qty - ja < qtd) {
-            throw new HttpError(409, `${it.name}: só há ${it.qty - ja} ${it.unit} em condições de uso`, {
-              code: 'sem_saldo',
-              item: itemRow(it),
-            });
+          const ja = pedido.get(itemId) ?? { antes: itemRow(it), qtd: 0 };
+          if (it.qty < qtd) {
+            const saldo = ja.antes.qty;
+            throw new HttpError(
+              409,
+              ja.qtd
+                ? `${it.name}: ${ja.qtd + qtd} ${it.unit} pedidas neste empréstimo, só há ${saldo} em condições de uso`
+                : `${it.name}: só há ${saldo} ${it.unit} em condições de uso`,
+              // o item como está de fato (a transação é desfeita), para a tela se atualizar
+              { code: 'sem_saldo', item: ja.antes }
+            );
           }
-          somaPorItem.set(itemId, ja + qtd);
+          pedido.set(itemId, { antes: ja.antes, qtd: ja.qtd + qtd });
           const tombos = parseText(l.tombos, 'Tombos', 2000);
           q.insLinha.run(empId, itemId, qtd, tombos);
           q.itemQty.run({ id: itemId, uso: -qtd, defeito: 0, now });

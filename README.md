@@ -34,6 +34,11 @@ No primeiro acesso, o app pede para criar o primeiro usuário (nome + senha de p
 por quem já tem acesso, em **Membros da equipe** (menu do usuário). Cada registro fica no
 histórico com o nome de quem fez.
 
+**Primeiro acesso de outro aparelho:** por segurança, a primeira conta só é criada sem código na
+própria máquina do servidor (`http://localhost:3001`). De outro aparelho, a tela pede o
+**código de configuração** de 6 dígitos que aparece na janela do servidor ao iniciar sem usuários
+(linha "Primeiro acesso: nenhum usuário cadastrado. Código de configuração: …").
+
 ### Dados de demonstração
 
 ```bash
@@ -96,6 +101,26 @@ mesma rede). Cada pessoa entra com o próprio login.
 O servidor já escuta em todas as interfaces e o login funciona em HTTP. Para usar outra porta,
 defina `PORT` (ex.: `set PORT=8080` antes do `npm start`) e libere essa porta no firewall.
 
+### Fuso horário
+
+Prazos dos empréstimos ("vence hoje", atrasos) e datas da planilha usam o fuso de **Mato Grosso do
+Sul** (`America/Campo_Grande`, UTC−4), qualquer que seja o fuso da máquina (uma VM costuma vir em
+UTC). Para outro campus, defina a variável `TZ` antes de iniciar, por exemplo
+`set TZ=America/Sao_Paulo` (Windows) ou `TZ=America/Cuiaba npm start` (Linux). Mantenha o relógio
+da máquina certo (sincronizado com o servidor do domínio).
+
+### Acesso e senhas
+
+- **Sessão:** cada aparelho fica conectado até **30 dias sem uso** ou **180 dias** desde o login;
+  depois pede a senha de novo. Trocar a própria senha desconecta os outros aparelhos da pessoa.
+- **Senha errada:** depois de **5 tentativas erradas** (no mesmo aparelho ou no mesmo nome), o
+  login espera: "Muitas tentativas. Tente de novo em 1 min". A espera dobra a cada novo erro
+  (até 1 hora) e zera quando a senha certa é digitada.
+- **Redefinir a senha de um colega** (Membros da equipe) pede também a **sua** senha. Fica
+  registrado quem redefiniu e quando (aparece na lista de membros), as sessões do colega caem e, no
+  próximo login, ele vê o aviso "Sua senha foi redefinida por Ana em 09/12". A lista também mostra
+  quem criou cada conta.
+
 ## Como fazer o levantamento
 
 O levantamento conta tudo **do zero**: ao iniciar, as quantidades vão para zero e cada registro
@@ -123,6 +148,11 @@ soma de novo. Os valores anteriores ficam guardados no histórico e aparecem na 
    use **Alterar situação** para corrigir os números.
 7. **Encerre:** **Encerrar** mostra o resumo; ao confirmar, o resumo e a planilha `.xlsx` ficam
    guardados no servidor (`data/levantamentos/`) e podem ser baixados de novo depois.
+
+**E o que está emprestado?** Não é zerado nem precisa ser contado: continua no total como
+**Emprestado** (no Andamento, no resumo e na planilha, que batem entre si). Na aba "Antes × contado",
+o "antes" inclui o que estava emprestado na abertura, e um item só é **não encontrado** quando não
+sobrou nenhuma unidade aqui (em uso, defeito ou descarte), mesmo que ainda tenha unidade emprestada.
 8. **Entregue:** envie a planilha à gestora; a aba **Defeito e descarte** vai para o setor de
    patrimônio, que preenche classificação, destino e nº do laudo nas listas suspensas.
 
@@ -154,7 +184,8 @@ Menu **Empréstimos** (no celular, a segunda aba; o botão do meio vira **Empres
 4. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
 
 O que sai fica na coluna **Emprestado** do item (não some do estoque: o total continua contando) e
-o detalhe do item mostra **com quem está**. Estados: **Em dia**, **Vence hoje**, **Atrasado**
+o detalhe do item mostra **com quem está**. O mesmo item pode aparecer em mais de uma linha (ex.: uma
+por tombo): as quantidades somam. Estados: **Em dia**, **Vence hoje**, **Atrasado**
 (com quantos dias), **Devolvido**, **Devolvido com ocorrência** e **Cancelado**.
 
 - **Registrar devolução:** por item, quanto voltou **bom**, **com defeito** (vai para *com defeito*)
@@ -162,6 +193,7 @@ o detalhe do item mostra **com quem está**. Estados: **Em dia**, **Vence hoje**
   observação. Atalho **Tudo voltou em ordem**.
 - **Renovar** muda o prazo; **Cancelar** (registrado por engano) devolve tudo ao estoque.
 - **Cobrar:** e-mail para a pessoa, ou **Cobrar atrasados** (um e-mail com todos em cópia oculta).
+  Estudante sem e-mail com professor(a) responsável: o botão vira **E-mail ao(à) professor(a)**.
   A cobrança e as anotações ficam no histórico do empréstimo.
 - A planilha ganha a aba **Empréstimos** e a coluna **Emprestado** no Resumo e no Inventário.
 
@@ -179,6 +211,13 @@ Menu do usuário → **Active Directory**:
 | Atributo da matrícula / turma | padrão `employeeID` e `department`; sem turma, usa o nome da primeira OU (`OU=3A` → `3A`) |
 
 **Salvar e testar** conecta e mostra alguns nomes de exemplo. Contas desativadas não aparecem.
+
+- **Prefira `ldaps://`** (porta 636). Com `ldap://` a tela avisa que a senha da conta de serviço
+  trafega sem criptografia na rede.
+- **Ao trocar o servidor ou a conta de serviço, digite a senha de novo:** salvar sem ela apaga a
+  senha guardada (ela nunca é enviada a um endereço novo). A tela mostra quem fez a última alteração.
+- Com a senha em `AD_BIND_PASSWORD`, o servidor e a conta ficam travados na tela (defina também
+  `AD_URL` e `AD_BIND_DN` no servidor para trocá-los).
 Também dá para configurar por variáveis de ambiente (têm prioridade sobre a tela): `AD_URL`,
 `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_ESTUDANTES`, `AD_PROFESSORES`,
 `AD_ATTR_MATRICULA`, `AD_ATTR_SETOR`, `AD_IGNORAR_CERTIFICADO=1`.
@@ -220,7 +259,10 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
   miniatura e o detalhe amplia em tela cheia
 - **Celular:** lista com foto (ou ícone da categoria), selos e botões −/+ grandes para o dedo (< 700px)
 - **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações (cada edição
-  fica registrada com a diferença)
+  fica registrada com a diferença). Com alteração não salva, a barra **Salvar alterações** fica
+  fixa embaixo; tocar fora não fecha, e Esc, ✕, abrir outro item ou ler um código perguntam
+  antes de descartar ("Descartar alterações em Nome, Observação?")
+- **Esc** fecha só o painel de cima (ex.: o Devolver aberto sobre o detalhe do empréstimo)
 - **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,
   saídas por categoria, itens mais movimentados, lista de movimentações
 - **Impressão:** "Solicitação de reposição de estoque" em papel branco com colunas
@@ -231,7 +273,8 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
 
 ```
 server/   API Express + SQLite
-          index.js, routes.js, auth.js, db.js (banco e migrações), model.js,
+          index.js, tz.js (fuso), routes.js, auth.js (senhas, sessões, limite de tentativas),
+          db.js (banco e migrações), model.js,
           levantamento.js, emprestimos.js, ad.js (Active Directory), export.js (planilha),
           normalize.js, vocab.js, seed.js
 src/      Front-end React (components/, App.tsx, styles.css)
@@ -244,4 +287,5 @@ data/     Criada em runtime, fora do git:
             fotos/<id>.jpg, <id>-mini.jpg   fotos dos itens
 ```
 
-Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`).
+Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`), `TZ` (padrão
+`America/Campo_Grande`) e as do Active Directory (`AD_*`).

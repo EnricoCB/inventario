@@ -2,7 +2,7 @@
 import ExcelJS from 'exceljs';
 import { db, orgName } from './db.js';
 import { stmts, MOVEMENT_SELECT } from './model.js';
-import { itemTotal, patrimonioWarnings } from './normalize.js';
+import { itemTotal, itemFisico, patrimonioWarnings } from './normalize.js';
 import { listar as listarEmprestimos } from './emprestimos.js';
 import {
   CONSERVACAO,
@@ -99,9 +99,10 @@ export function collectPlanilha({ levId = null, emitidoPor = '', now = Date.now(
     registros = db
       .prepare(`${MOVEMENT_SELECT} WHERE m.lev_id = ? AND m.kind IN ('levantamento', 'estado') ORDER BY m.ts, m.id`)
       .all(lev.id);
+    // antes = total na abertura (zerado + o que estava emprestado), a mesma base do contado (itemTotal)
     const zerados = db
       .prepare(
-        `SELECT item_id AS itemId, -(delta + d_defeito + d_descarte) AS antes FROM movements
+        `SELECT item_id AS itemId, -(delta + d_defeito + d_descarte) + d_emprestado AS antes FROM movements
          WHERE lev_id = ? AND kind = 'zerar'`
       )
       .all(lev.id);
@@ -223,7 +224,7 @@ function sheetResumo(wb, data) {
       ws.mergeCells(r.number, 2, r.number, 8);
     }
     const regs = data.registros.filter((r) => r.kind === 'levantamento');
-    const naoEncontrados = data.antesContado.filter((a) => a.antes > 0 && a.contado === 0).length;
+    const naoEncontrados = data.antesContado.filter(naoEncontradoAC).length;
     const extra = [
       ['Registros feitos', regs.length],
       ['Tipos de item registrados', new Set(regs.map((r) => r.itemId)).size],
@@ -259,9 +260,12 @@ function sheetResumo(wb, data) {
 
   const cats = new Map();
   for (const it of items) {
+    // no levantamento, "Tipos de item" conta só os que têm alguma unidade (como o resumo do app);
+    // itens zerados e não encontrados entram só em "Em falta"/"Precisam reposição"
+    const conta = !lev || itemTotal(it) > 0;
     if (!cats.has(it.category)) cats.set(it.category, { tipos: 0, uso: 0, defeito: 0, descarte: 0, emprestado: 0, falta: 0, repor: 0 });
     const g = cats.get(it.category);
-    g.tipos += 1;
+    if (conta) g.tipos += 1;
     g.uso += it.qty;
     g.defeito += it.qty_defeito;
     g.descarte += it.qty_descarte;
@@ -475,6 +479,13 @@ function sheetRegistros(wb, data) {
   return ws;
 }
 
+/**
+ * "Não encontrado": tinha saldo na abertura e, fisicamente, ficou sem nada (em uso + defeito +
+ * descarte = 0). Unidades emprestadas não contam: estão com alguém, não sumiram. Calculado do item
+ * guardado na linha, assim vale também para retratos antigos.
+ */
+const naoEncontradoAC = (a) => a.antes > 0 && itemFisico(a.item) === 0;
+
 function sheetAntesContado(wb, data) {
   const ws = tableSheet(wb, 'Antes × contado', [
     { header: 'Item', key: 'item', width: 34, wrap: true },
@@ -486,10 +497,10 @@ function sheetAntesContado(wb, data) {
   ]);
   for (const a of data.antesContado) {
     let resultado;
-    // "Não encontrado" = tinha saldo antes e ficou com total 0 (mesma regra do Resumo). Um item
+    // "Não encontrado" = tinha saldo antes e não sobrou nada aqui (mesma regra do Resumo). Um item
     // registrado no levantamento sem saldo anterior (ex.: só tombos, total 0) é "Sem saldo antes".
     if (a.antes === 0) resultado = 'Sem saldo antes';
-    else if (a.contado === 0) resultado = 'Não encontrado';
+    else if (naoEncontradoAC(a)) resultado = 'Não encontrado';
     else if (a.contado === a.antes) resultado = 'Igual';
     else resultado = a.contado > a.antes ? 'Encontrado a mais' : 'Encontrado a menos';
     const row = addRow(ws, {

@@ -29,7 +29,22 @@ const ler = (k) => {
   return (process.env[env] ?? getSetting(setting, '') ?? '').trim() || PADRAO[k] || '';
 };
 
+/**
+ * Campos que a tela não muda: os definidos por variável de ambiente e, quando a SENHA vem do ambiente
+ * (AD_BIND_PASSWORD), também o servidor e a conta — senão, trocar a URL pela tela mandaria a senha
+ * do ambiente para outro endereço.
+ */
+function travados() {
+  const env = Object.entries(KEYS)
+    .filter(([, [, v]]) => process.env[v])
+    .map(([k]) => k);
+  const pelaSenha = process.env.AD_BIND_PASSWORD ? ['url', 'bindDn'].filter((k) => !env.includes(k)) : [];
+  return { doAmbiente: [...env, ...pelaSenha], pelaSenha };
+}
+
 export function adConfig() {
+  const t = travados();
+  const alteradoEm = Number(getSetting('ad_alterado_em', '')) || null;
   return {
     url: ler('url'),
     baseDn: ler('baseDn'),
@@ -40,10 +55,13 @@ export function adConfig() {
     attrMatricula: ler('attrMatricula'),
     attrSetor: ler('attrSetor'),
     ignorarCertificado: ler('ignorarCertificado') === '1',
-    /** campos fixados por variável de ambiente (a tela mostra bloqueados) */
-    doAmbiente: Object.entries(KEYS)
-      .filter(([, [, env]]) => process.env[env])
-      .map(([k]) => k),
+    /** campos que a tela mostra bloqueados (variável de ambiente, ou travados pela senha do ambiente) */
+    doAmbiente: t.doAmbiente,
+    /** url/bindDn travados porque a senha vem de AD_BIND_PASSWORD */
+    travadoPelaSenha: t.pelaSenha,
+    /** última alteração pela tela */
+    alteradoPor: alteradoEm ? getSetting('ad_alterado_por', '') : '',
+    alteradoEm,
   };
 }
 
@@ -52,14 +70,55 @@ export const adConfigurado = () => {
   return !!(c.url && c.baseDn);
 };
 
-/** Salva a configuração. senha: undefined = mantém, '' = apaga. */
-export function salvarAdConfig(b) {
-  const set = (k, v) => setSetting(KEYS[k][0], String(v ?? '').trim());
+const limpo = (v) => String(v ?? '').trim().slice(0, 500);
+
+/** O pedido troca o servidor ou a conta de serviço (comparado com o que vale agora)? */
+const trocaServidorOuConta = (b, antes) =>
+  ['url', 'bindDn'].some((k) => b[k] !== undefined && limpo(b[k]) !== antes[k]);
+
+/** Mensagem de recusa se o pedido muda um campo travado pela senha do ambiente (senão null). */
+export function mudancaTravada(b) {
+  const antes = adConfig();
+  const k = antes.travadoPelaSenha.find((c) => b[c] !== undefined && limpo(b[c]) !== antes[c]);
+  return k
+    ? 'O servidor e a conta de serviço estão travados porque a senha vem da variável AD_BIND_PASSWORD. ' +
+        'Para trocá-los, defina AD_URL e AD_BIND_DN no servidor.'
+    : null;
+}
+
+/**
+ * Salva a configuração. senha: undefined = mantém, '' = apaga. Trocar o servidor ou a conta sem
+ * digitar a senha de novo APAGA a senha guardada: ela nunca é enviada a um servidor que não foi
+ * configurado junto com ela. Campos travados (ambiente) não mudam. Devolve { senhaApagada }.
+ */
+export function salvarAdConfig(b, who = '') {
+  const antes = adConfig();
+  const trav = antes.doAmbiente;
+  const set = (k, v) => setSetting(KEYS[k][0], limpo(v));
   for (const k of ['url', 'baseDn', 'bindDn', 'estudantes', 'professores', 'attrMatricula', 'attrSetor']) {
-    if (b[k] !== undefined) set(k, String(b[k]).slice(0, 500));
+    if (b[k] !== undefined && !trav.includes(k)) set(k, b[k]);
   }
-  if (b.ignorarCertificado !== undefined) set('ignorarCertificado', b.ignorarCertificado ? '1' : '0');
-  if (b.senha !== undefined) set('senha', String(b.senha).slice(0, 500));
+  if (b.ignorarCertificado !== undefined && !trav.includes('ignorarCertificado')) {
+    set('ignorarCertificado', b.ignorarCertificado ? '1' : '0');
+  }
+  let senhaApagada = false;
+  if (!trav.includes('senha')) {
+    if (typeof b.senha === 'string' && b.senha !== '') set('senha', b.senha);
+    else if (b.senha === '') set('senha', '');
+    else if (antes.temSenha && trocaServidorOuConta(b, antes)) {
+      set('senha', '');
+      senhaApagada = true;
+    }
+  }
+  const now = Date.now();
+  setSetting('ad_alterado_por', who);
+  setSetting('ad_alterado_em', String(now));
+  // nunca a senha: só quem mudou e o endereço
+  console.log(
+    `Active Directory: configuração alterada por ${who || '?'} (servidor ${adConfig().url || '—'})` +
+      (senhaApagada ? ' · senha guardada apagada (servidor ou conta mudou)' : '')
+  );
+  return { senhaApagada };
 }
 
 /** RFC 4515: escapa o texto digitado antes de pôr no filtro LDAP. */
@@ -113,7 +172,7 @@ export function explicarErroAd(err) {
     return 'A conta de serviço não tem permissão para buscar usuários nessa base.';
   }
   if (/certificate|self.signed|CERT/i.test(m)) {
-    return 'Certificado do servidor LDAPS não reconhecido. Marque "ignorar certificado" ou use ldap:// na rede interna.';
+    return 'Certificado do servidor LDAPS não reconhecido (certificado interno do domínio?). Marque "Aceitar certificado LDAPS não confiável".';
   }
   if (err?.code === 32 || /NoSuchObject|0000208D|0x20\b/i.test(m)) return 'A base de busca (Base DN) não existe no AD. Ex.: DC=escola,DC=local';
   return `Erro do AD: ${m}`;

@@ -19,7 +19,7 @@
   --hist-border: #eceeec;
   --text: #1a1d1a;
   --text-2: #585f59;
-  --text-3: #868d87;
+  --text-3: #666d67;
   --text-soft: #2f3640;
   --accent: #1e7b34;
   --accent-hover: #17652a;
@@ -85,7 +85,7 @@
   --hist-border: #1e2721;
   --text: #e6ebf2;
   --text-2: #8a97a8;
-  --text-3: #5f6c7d;
+  --text-3: #8592a3;
   --text-soft: #c3ccd9;
   --accent: #4cbf5e;
   --accent-hover: #6bcf7a;
@@ -146,7 +146,7 @@
   --hist-border: #1e2721;
   --text: #e6ebf2;
   --text-2: #8a97a8;
-  --text-3: #5f6c7d;
+  --text-3: #8592a3;
   --text-soft: #c3ccd9;
   --accent: #4cbf5e;
   --accent-hover: #6bcf7a;
@@ -480,6 +480,8 @@ button { cursor: pointer; }
 .low-filter-btn .low-count { background: var(--red-bg); color: var(--red-soft); }
 .low-filter-btn.active { background: var(--red-bg); border-color: var(--red-border); color: var(--red-soft); }
 .state-chip.amber .state-chip-count { background: var(--amber-bg); color: var(--amber-soft); }
+/* contador dentro de uma pílula ativa (fundo verde): escurece o fundo e usa a cor do texto da pílula */
+.pill.active:not(.state-chip):not(.low-filter-btn) .state-chip-count { background: rgba(0, 0, 0, .18); color: inherit; }
 .state-chip.amber.active { border-color: var(--amber-border); background: var(--amber-bg); color: var(--amber-soft); }
 .state-chip.neutral.active { border-color: var(--neutral-border); background: var(--neutral-bg); color: var(--neutral-text); }
 @media (max-width: 699px) {
@@ -995,7 +997,20 @@ button { cursor: pointer; }
   background: var(--field-bg); color: var(--text);
   font-size: 13px;
 }
-.drawer-save-row { display: flex; justify-content: flex-end; gap: 8px; }
+.drawer-save-row { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+/* com alteração não salva: barra fixa no rodapé do drawer (fora da área que rola) */
+.drawer-save-row.fixa {
+  flex: none;
+  padding: 10px 18px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--border);
+  background: var(--drawer-bg);
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, .06);
+}
+.drawer-save-info {
+  flex: 1; min-width: 0;
+  font-size: 12px; color: var(--text-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .drawer-save-btn {
   height: 30px; padding: 0 12px;
   border-radius: 5px; border: none;
@@ -1086,6 +1101,8 @@ button { cursor: pointer; }
   margin-bottom: 12px;
 }
 .login-error { font-size: 12.5px; color: var(--red-soft); margin-top: 10px; min-height: 16px; }
+.login-codigo { font-size: 18px; letter-spacing: .3em; text-align: center; }
+.login-codigo::placeholder { letter-spacing: .3em; }
 .login-submit {
   width: 100%;
   height: 38px; margin-top: 14px;
@@ -1283,6 +1300,7 @@ button { cursor: pointer; }
 .field-hint { font-size: 11.5px; color: var(--text-3); margin-top: 5px; }
 .field-hint.top { margin-top: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
 .field-hint b { color: var(--text); font-weight: 600; }
+.field-hint.warn { color: var(--amber-soft); }
 .field-select.invalid { border-color: var(--red); }
 .field-textarea {
   width: 100%; padding: 8px 10px;
@@ -1649,6 +1667,18 @@ button { cursor: pointer; }
 .nf-cat { color: var(--text-3); font-size: 11.5px; }
 .nf-antes { font-family: var(--mono); font-size: 11.5px; color: var(--amber-soft); }
 
+/* com unidades emprestadas: mais uma célula/coluna "Emprestado" (entra no total) */
+.lev-stats.com-emp { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(0, 1.3fr); }
+.grp-table.com-emp .grp-row { grid-template-columns: minmax(0, 1fr) repeat(5, 58px); }
+.grp-num.emp { color: var(--violet-soft); font-weight: 600; }
+@media (max-width: 699px) {
+  /* Tipos | Total em cima; Bons | Defeito | Descarte | Emprestado embaixo */
+  .lev-stats.com-emp { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .lev-stats.com-emp .sit-cell { grid-column: span 3; }
+  .lev-stats.com-emp .lev-stat-tipos, .lev-stats.com-emp .lev-stat-total { grid-column: span 6; }
+  .grp-table.com-emp .grp-row { grid-template-columns: minmax(0, 1fr) repeat(5, 40px); gap: 5px; }
+}
+
 /* ===== Relatórios: cards, lista por tipo, seção Levantamentos ===== */
 
 .stat-value.amber { color: var(--amber-soft); }
@@ -1787,6 +1817,7 @@ button { cursor: pointer; }
 .member-btn { height: 34px; }
 .member-reset { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 2px 40px; }
 .member-reset-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.member-reset .member-reset-minha { margin-top: 4px; }
 .member-add { display: flex; flex-direction: column; gap: 8px; }
 .member-add-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .member-add-actions { display: flex; justify-content: flex-end; }
@@ -2589,7 +2620,7 @@ button, a.btn-link, .pill, .tab {
 }
 .brand .logo-mark { flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); border-radius: 6px; }
 .brand-name { font-weight: 700; font-size: 15px; letter-spacing: 0; color: #fff; }
-.brand-org { color: rgba(255, 255, 255, .78); }
+.brand-org { color: #fff; }
 .side-nav .tab { border-radius: 0 4px 4px 0; border-left: 3px solid transparent; }
 .side-nav .tab.active { background: var(--accent-bg); color: var(--accent-soft); border-left-color: var(--brand); }
 .topbar {

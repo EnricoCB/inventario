@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Conservacao, Item, Movement } from '../types';
 import { CONSERVACAO, UNITS, isLow, kindLabel, mergePatrimonios3, parsePatrimonios, total } from '../types';
 import type { ItemFields, ItemPatch } from '../api';
@@ -30,6 +30,12 @@ interface Props {
   onEtiqueta: () => void;
   onEmprestar: () => void;
   onAbrirEmprestimo: (id: number) => void;
+  /**
+   * Campos com alteração não salva (rótulos: "Nome", "Observação"…); [] = nada pendente. O App usa
+   * para pedir confirmação antes de fechar ou trocar de item.
+   */
+  onDirty?: (labels: string[]) => void;
+  /** ✕ / Esc: o App confirma se houver alteração pendente */
   onClose: () => void;
 }
 
@@ -98,6 +104,7 @@ export function ItemDrawer({
   onEtiqueta,
   onEmprestar,
   onAbrirEmprestimo,
+  onDirty,
   onClose,
 }: Props) {
   const closing = useClosing();
@@ -144,9 +151,20 @@ export function ItemDrawer({
     });
     setEdits((e) => ({ ...e, ...patch }));
   };
-  const dirtyKeys = (Object.keys(edits) as Key[]).filter((k) => edits[k] !== base[k]);
+  // na ordem do formulário (Nome, Categoria, …), não na ordem em que foram editados
+  const dirtyKeys = (Object.keys(LABELS) as Key[]).filter((k) => k in edits && edits[k] !== base[k]);
   // campos que estou editando e que outra pessoa mudou depois que comecei (a recarga trouxe)
   const movedKeys = dirtyKeys.filter((k) => k in origins && origins[k] !== base[k]);
+  const dirty = dirtyKeys.length > 0;
+
+  // avisa o App do que está pendente (e limpa ao sair)
+  const onDirtyRef = useRef(onDirty);
+  onDirtyRef.current = onDirty;
+  const dirtyLabels = dirtyKeys.map((k) => LABELS[k]).join(', ');
+  useEffect(() => {
+    onDirtyRef.current?.(dirtyLabels ? dirtyLabels.split(', ') : []);
+  }, [dirtyLabels]);
+  useEffect(() => () => onDirtyRef.current?.([]), []);
 
   const discard = () => {
     setEdits({});
@@ -198,6 +216,24 @@ export function ItemDrawer({
     }
   };
 
+  // sem alteração: botão (desabilitado) no fim do formulário; com alteração: barra fixa no rodapé do
+  // drawer, sempre à vista (num item com muitos patrimônios o formulário passa de uma tela)
+  const saveRow = (
+    <div className={`drawer-save-row${dirty ? ' fixa' : ''}`}>
+      {dirty && (
+        <span className="drawer-save-info" title={dirtyLabels}>
+          Alterado: {dirtyLabels}
+        </span>
+      )}
+      {dirty && (
+        <button className="btn-cancel sm" onClick={discard}>Desfazer</button>
+      )}
+      <button className="drawer-save-btn" disabled={busy || !dirty} onClick={save}>
+        Salvar alterações
+      </button>
+    </div>
+  );
+
   const low = isLow(item);
   const pats = parsePatrimonios(item.patrimonios);
   const cons = CONSERVACAO.find((c) => c.value === item.conservacao);
@@ -205,7 +241,8 @@ export function ItemDrawer({
 
   return (
     <>
-      <div className={`drawer-backdrop${closing ? ' closing' : ''}`} onClick={onClose} />
+      {/* com alteração não salva, tocar fora não fecha (só ✕ / Esc, que pedem confirmação) */}
+      <div className={`drawer-backdrop${closing ? ' closing' : ''}`} onClick={dirty ? undefined : onClose} />
       <div className={`drawer${closing ? ' closing' : ''}`} role="dialog" aria-label={item.name}>
         <div className="drawer-head">
           <div className="drawer-head-info">
@@ -426,14 +463,7 @@ export function ItemDrawer({
                 </div>
               )
             )}
-            <div className="drawer-save-row">
-              {dirtyKeys.length > 0 && (
-                <button className="btn-cancel sm" onClick={discard}>Desfazer</button>
-              )}
-              <button className="drawer-save-btn" disabled={busy || dirtyKeys.length === 0} onClick={save}>
-                Salvar alterações
-              </button>
-            </div>
+            {!dirty && saveRow}
           </div>
 
           <div className="drawer-section-title hist">Histórico</div>
@@ -461,6 +491,7 @@ export function ItemDrawer({
             })}
           </div>
         </div>
+        {dirty && saveRow}
       </div>
     </>
   );

@@ -125,6 +125,7 @@ export default function App() {
   const [boot, setBoot] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [hasUsers, setHasUsers] = useState(false);
+  const [precisaCodigo, setPrecisaCodigo] = useState(false);
 
   const [items, setItems] = useState<Item[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
@@ -174,6 +175,10 @@ export default function App() {
   const [resumoLev, setResumoLev] = useState<Lev | null>(null);
   const [userModal, setUserModal] = useState<UserModal | null>(null);
   const [drawerId, setDrawerId] = useState<number | null>(null);
+  /** campos com alteração não salva no drawer (rótulos), para confirmar antes de fechar/trocar */
+  const drawerDirty = useRef<string[]>([]);
+  const drawerIdRef = useRef<number | null>(null);
+  drawerIdRef.current = drawerId;
   const [toastMsg, setToastMsg] = useState<ToastState | null>(null);
   const [lastLocation, setLastLocation] = useState(() => readLS(LS_LAST_LOCATION));
 
@@ -197,6 +202,18 @@ export default function App() {
     setToastMsg({ msg, action, key: Date.now() });
     toastTimer.current = setTimeout(() => setToastMsg(null), action ? Math.max(ms, 6000) : ms);
   }, []);
+
+  /** Pode fechar (ou trocar) o drawer? Com alteração não salva, pergunta antes de descartar. */
+  const podeFecharDrawer = useCallback(() => {
+    const campos = drawerDirty.current;
+    if (drawerIdRef.current == null || campos.length === 0) return true;
+    if (!window.confirm(`Descartar alterações em ${campos.join(', ')}?`)) return false;
+    drawerDirty.current = [];
+    return true;
+  }, []);
+  const closeDrawer = useCallback(() => {
+    if (podeFecharDrawer()) setDrawerId(null);
+  }, [podeFecharDrawer]);
 
   const setLayout = useCallback((l: Layout) => {
     setLayoutState(l);
@@ -352,9 +369,10 @@ export default function App() {
   useEffect(() => {
     api
       .me()
-      .then(({ user, hasUsers }) => {
+      .then(({ user, hasUsers, precisaCodigo }) => {
         setUser(user);
         setHasUsers(hasUsers);
+        setPrecisaCodigo(!!precisaCodigo);
       })
       .finally(() => setBoot(false));
   }, []);
@@ -419,7 +437,7 @@ export default function App() {
     else if (userModal) setUserModal(null);
     else if (registrar) setRegistrar(null);
     else if (novoEmp) setNovoEmp(null);
-    else if (drawerId != null) setDrawerId(null);
+    else if (drawerId != null) closeDrawer();
     else if (selecting) setSelecting(false);
   };
   useEffect(() => {
@@ -740,12 +758,15 @@ export default function App() {
       if (comEmail.length === 1) {
         const e = comEmail[0];
         const prazo = new Date(e.prazo).toLocaleDateString('pt-BR');
-        const resp = e.responsavel ? `\n\nProfessor(a) responsável: ${e.responsavel.nome}` : '';
+        // estudante sem e-mail: a mensagem vai para o(a) professor(a) responsável e fala do(a) estudante
+        const aoProfessor = !e.pessoa.email && !!e.responsavel?.email;
+        const resp = e.responsavel && !aoProfessor ? `\n\nProfessor(a) responsável: ${e.responsavel.nome}` : '';
+        const quem = aoProfessor ? `do(a) estudante ${e.pessoa.nome}${e.pessoa.setor ? ` (${e.pessoa.setor})` : ''} ` : '';
         const corpo =
-          `Olá, ${e.pessoa.nome.split(' ')[0]}!\n\n` +
+          `Olá, ${(aoProfessor ? e.responsavel!.nome : e.pessoa.nome).split(' ')[0]}!\n\n` +
           (e.estado === 'atrasado'
-            ? `O prazo de devolução do empréstimo nº ${e.id} venceu em ${prazo}. Por favor, devolva ao ${org} o quanto antes:\n\n`
-            : `Lembrete: o empréstimo nº ${e.id} deve ser devolvido ao ${org} até ${prazo}:\n\n`) +
+            ? `O prazo de devolução do empréstimo nº ${e.id} ${quem}venceu em ${prazo}. Por favor, ${aoProfessor ? 'peça a devolução' : 'devolva'} ao ${org} o quanto antes:\n\n`
+            : `Lembrete: o empréstimo nº ${e.id} ${quem}deve ser devolvido ao ${org} até ${prazo}:\n\n`) +
           `${itens(e)}${resp}\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
         href =
           `mailto:${encodeURIComponent(para(e))}?` +
@@ -914,12 +935,15 @@ export default function App() {
     setRegistrar({ initialName, initialItemId });
   }, []);
 
+  /** Abre o drawer do item (outro item com alteração não salva no drawer: confirma antes). */
   const openDrawer = useCallback(
     (it: Item) => {
+      if (drawerIdRef.current !== it.id && !podeFecharDrawer()) return false;
       setDrawerId(it.id);
       reloadMovements().catch(quietError);
+      return true;
     },
-    [reloadMovements, quietError]
+    [reloadMovements, quietError, podeFecharDrawer]
   );
 
   const goView = useCallback(
@@ -989,11 +1013,12 @@ export default function App() {
   }, [user, items, handleCode]);
 
   const printEtiquetas = useCallback((job: EtiquetasJob) => {
+    if (!podeFecharDrawer()) return;
     setEtqOpen(null);
     setEtqJob(job);
     setDrawerId(null);
     setTimeout(() => window.print(), 150);
-  }, []);
+  }, [podeFecharDrawer]);
   useEffect(() => {
     const onAfter = () => setEtqJob(null);
     window.addEventListener('afterprint', onAfter);
@@ -1029,6 +1054,7 @@ export default function App() {
   );
 
   const logout = useCallback(() => {
+    if (!podeFecharDrawer()) return;
     api.logout().catch(() => {});
     setUser(null);
     setHasUsers(true);
@@ -1045,7 +1071,7 @@ export default function App() {
     setUserModal(null);
     setDrawerId(null);
     setLevs([]);
-  }, []);
+  }, [podeFecharDrawer]);
 
   // ---- derivados ----
 
@@ -1112,6 +1138,7 @@ export default function App() {
       toast('Nenhum item em falta para imprimir');
       return;
     }
+    if (!podeFecharDrawer()) return;
     setPrintMode(mode);
     setPrintDate(new Date()); // garante "Emitido em" atual (e força re-render antes do print)
     setPop(null);
@@ -1119,7 +1146,7 @@ export default function App() {
     setEstadoId(null);
     setDrawerId(null);
     setTimeout(() => window.print(), 60);
-  }, [items, toast]);
+  }, [items, toast, podeFecharDrawer]);
 
   // ---- render ----
 
@@ -1137,7 +1164,17 @@ export default function App() {
   if (!user) {
     return (
       <div className="screen-only">
-        <Login hasUsers={hasUsers} onLogin={(u) => setUser(u)} />
+        <Login
+          hasUsers={hasUsers}
+          precisaCodigo={precisaCodigo}
+          onLogin={(u, aviso) => {
+            setUser(u);
+            if (aviso) {
+              const quando = new Date(aviso.em).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+              toast(`Sua senha foi redefinida por ${aviso.por || 'outra pessoa'} em ${quando}. Se não foi combinado, avise a equipe.`, 12000);
+            }
+          }}
+        />
         {/* ex.: "Sessão expirada — entre novamente" (senha redefinida por outra pessoa) */}
         <Exit show={!!toastMsg} ms={160}>
           {toastMsg && <ToastView key={toastMsg.key} t={toastMsg} />}
@@ -1426,7 +1463,10 @@ export default function App() {
             onAbrirEmprestimo={(id) => {
               api.emprestimo(id).then(setEmpOpen).catch(handleApiError);
             }}
-            onClose={() => setDrawerId(null)}
+            onDirty={(labels) => {
+              drawerDirty.current = labels;
+            }}
+            onClose={closeDrawer}
           />
         )}
         </Exit>
@@ -1456,10 +1496,9 @@ export default function App() {
               onCobrar={() => cobrar([empOpen])}
               onAbrirItem={(itemId) => {
                 const it = items.find((i) => i.id === itemId);
-                if (it) {
+                if (it && openDrawer(it)) {
                   setEmpOpen(null);
                   setView('estoque');
-                  openDrawer(it);
                 }
               }}
               onClose={() => setEmpOpen(null)}

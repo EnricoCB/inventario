@@ -38,7 +38,7 @@ export const itemRow = (r) =>
 /** SELECT de movimentações já no formato da API (join com o item). */
 export const MOVEMENT_SELECT = `
   SELECT m.id, m.item_id AS itemId, m.kind, m.delta, m.d_defeito AS dDefeito, m.d_descarte AS dDescarte,
-         m.location, m.lev_id AS levId, m.note, m.who, m.ts,
+         m.d_emprestado AS dEmprestado, m.location, m.lev_id AS levId, m.note, m.who, m.ts,
          i.name AS item, i.category, i.unit
   FROM movements m JOIN items i ON i.id = m.item_id`;
 
@@ -86,8 +86,8 @@ export const stmts = {
   ),
   adjustQty: db.prepare('UPDATE items SET qty = @qty, updated_at = @now WHERE id = @id'),
   insertMovement: db.prepare(
-    `INSERT INTO movements (item_id, kind, delta, d_defeito, d_descarte, location, lev_id, note, who, ts)
-     VALUES (@itemId, @kind, @delta, @dDefeito, @dDescarte, @location, @levId, @note, @who, @ts)`
+    `INSERT INTO movements (item_id, kind, delta, d_defeito, d_descarte, d_emprestado, location, lev_id, note, who, ts)
+     VALUES (@itemId, @kind, @delta, @dDefeito, @dDescarte, @dEmprestado, @location, @levId, @note, @who, @ts)`
   ),
   movementById: db.prepare(`${MOVEMENT_SELECT} WHERE m.id = ?`),
   openLev: db.prepare('SELECT * FROM levantamentos WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1'),
@@ -101,13 +101,14 @@ export const openLevantamento = () => stmts.openLev.get() ?? null;
  * Grava uma movimentação e devolve no formato da API.
  * lev_id = levantamento aberto no momento (NULL se nenhum), a menos que venha explícito.
  */
-export function recordMovement({ itemId, kind, delta = 0, dDefeito = 0, dDescarte = 0, location = '', levId, note = '', who, ts }) {
+export function recordMovement({ itemId, kind, delta = 0, dDefeito = 0, dDescarte = 0, dEmprestado = 0, location = '', levId, note = '', who, ts }) {
   const info = stmts.insertMovement.run({
     itemId,
     kind,
     delta,
     dDefeito,
     dDescarte,
+    dEmprestado,
     location,
     levId: levId === undefined ? openLevantamento()?.id ?? null : levId,
     note,

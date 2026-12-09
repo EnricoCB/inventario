@@ -1,24 +1,30 @@
 import { LogoMark } from './Logo';
 import { useState } from 'react';
 import { api, ApiError } from '../api';
-import type { User } from '../types';
+import type { AvisoSenha, User } from '../types';
 import { MIN_PASSWORD } from '../types';
 
 interface Props {
   hasUsers: boolean;
-  onLogin: (user: User) => void;
+  /** primeiro acesso de outro aparelho (não é o próprio servidor): pede o código de configuração */
+  precisaCodigo?: boolean;
+  /** avisoSenha: a senha foi redefinida por outra pessoa desde o último login */
+  onLogin: (user: User, avisoSenha?: AvisoSenha | null) => void;
 }
 
 /**
  * Primeiro acesso (nenhum usuário): cria a primeira conta. Depois disso, o cadastro fica fechado e
  * as contas novas são criadas em "Membros da equipe", no menu do usuário.
  */
-export function Login({ hasUsers, onLogin }: Props) {
+export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
   const [firstAccess, setFirstAccess] = useState(!hasUsers);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
+  const [codigo, setCodigo] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const pedeCodigo = firstAccess && !!precisaCodigo;
+  const enderecoLocal = `http://localhost${window.location.port ? `:${window.location.port}` : ''}`;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,12 +34,19 @@ export function Login({ hasUsers, onLogin }: Props) {
       setError(`A senha deve ter pelo menos ${MIN_PASSWORD} caracteres`);
       return;
     }
+    if (pedeCodigo && codigo.replace(/\D/g, '').length !== 6) {
+      setError('Digite o código de 6 dígitos que aparece na janela do servidor');
+      return;
+    }
     setBusy(true);
     try {
-      const { user } = firstAccess
-        ? await api.register(name.trim(), password)
-        : await api.login(name.trim(), password);
-      onLogin(user);
+      if (firstAccess) {
+        const { user } = await api.register(name.trim(), password, pedeCodigo ? codigo.replace(/\D/g, '') : undefined);
+        onLogin(user);
+      } else {
+        const { user, avisoSenha } = await api.login(name.trim(), password);
+        onLogin(user, avisoSenha);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'cadastro_fechado') {
         // alguém criou o primeiro acesso enquanto esta tela estava aberta
@@ -64,11 +77,32 @@ export function Login({ hasUsers, onLogin }: Props) {
           </div>
         )}
         <div className="login-fields">
+          {pedeCodigo && (
+            <div>
+              <label className="field-label" htmlFor="login-codigo">Código de configuração</label>
+              <input
+                id="login-codigo"
+                autoFocus
+                className="field-input mono login-codigo"
+                value={codigo}
+                onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, '').slice(0, 7))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="000000"
+                aria-describedby="login-codigo-hint"
+              />
+              <div className="field-hint" id="login-codigo-hint">
+                Por segurança, a primeira conta criada de outro aparelho pede este código de 6 dígitos. Ele aparece
+                na janela do servidor (onde o app foi iniciado), logo abaixo de “Estoque TI — API em…”. Na própria
+                máquina do servidor, em <span className="mono">{enderecoLocal}</span>, não precisa.
+              </div>
+            </div>
+          )}
           <div>
             <label className="field-label" htmlFor="login-name">Nome</label>
             <input
               id="login-name"
-              autoFocus
+              autoFocus={!pedeCodigo}
               className="field-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
