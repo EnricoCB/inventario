@@ -1,4 +1,5 @@
 import type { Item } from '../types';
+import { fotoUrl } from '../api';
 import { hasDefect, isLow, needsRepor, toDiscard } from '../types';
 import { fmtDate } from '../format';
 
@@ -135,6 +136,11 @@ export function EstoqueView(p: Props) {
               .join(' · ');
             return (
               <div key={it.id} className={`card${needsRepor(it) ? ' low' : ''}`}>
+                {it.fotoTs != null && (
+                  <button type="button" className="card-foto" onClick={() => p.onOpenDrawer(it)} aria-label={`Abrir ${it.name}`}>
+                    <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
+                  </button>
+                )}
                 <div className="card-info" onClick={() => p.onOpenDrawer(it)}>
                   {/* o nome usa a largura toda (até 2 linhas); os selos vão para a linha de baixo,
                       senão "EM FALTA" ao lado cortava nomes como "Adaptador de rede USB" em "Adaptador …" */}
@@ -178,6 +184,11 @@ export function EstoqueView(p: Props) {
           return (
             <div key={it.id} className={`table-row${needsRepor(it) ? ' low' : ''}`}>
               <div className="cell-name">
+                {it.fotoTs != null && (
+                  <button type="button" className="row-foto" onClick={() => p.onOpenDrawer(it)} aria-label={`Foto de ${it.name}`} tabIndex={-1}>
+                    <img src={fotoUrl(it, 'mini')} alt="" loading="lazy" />
+                  </button>
+                )}
                 <button className="item-name-btn" onClick={() => p.onOpenDrawer(it)}>{it.name}</button>
                 <ItemBadges item={it} />
               </div>

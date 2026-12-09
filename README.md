@@ -61,6 +61,7 @@ npm run seed -- --force  # apaga movimentações, levantamentos e itens e recarr
    `data/estoque.db`.
 
 Dica: copie a pasta `data/` inteira (com o app parado) para um pendrive ou rede de vez em quando.
+Ela inclui o banco, as planilhas guardadas e as fotos (`data/fotos/`).
 
 ### Avisos esperados do `npm install`
 
@@ -109,7 +110,8 @@ soma de novo. Os valores anteriores ficam guardados no histórico e aparecem na 
 4. **Registre** cada tipo de material com ele na mão: **Registrar item** → nome (o app sugere
    nomes padronizados e avisa se o item já existe — aí é só somar), quantos **em condições de
    uso**, **com defeito** e **para descarte**, o local e, se quiser, a conservação
-   (Novo / Bom / Regular / Ruim) e uma observação (ex.: "2 com scroll falhando").
+   (Novo / Bom / Regular / Ruim), uma observação (ex.: "2 com scroll falhando") e uma **foto**
+   (o celular oferece câmera ou galeria).
    **Salvar e próximo** mantém categoria, local e conservação.
 5. **Computadores e monitores:** um item por modelo (ex.: `Desktop Dell OptiPlex 3080 — i5/8GB/SSD 256`)
    e, em **Patrimônios**, uma linha por bem: `TOMBO | SN série | observação`
@@ -144,6 +146,9 @@ reinicie o servidor (não precisa de build).
 - **Três quantidades por item:** em condições de uso, com defeito e para descarte, mais
   conservação, local, patrimônios (tombos) e "precisa de reposição/substituição"
 - **Levantamento:** iniciar, registrar (soma), andamento, encerrar com resumo e planilha guardada
+- **Foto do item:** tirada na hora pelo celular ou escolhida da galeria, no registro ou no detalhe do
+  item (trocar/remover). O aparelho reduz a imagem antes de enviar (~300 KB); a lista mostra a
+  miniatura e o detalhe amplia em tela cheia
 - **Mobile:** as linhas viram cards compactos com botões grandes para o dedo (< 700px)
 - **Detalhe:** drawer com dados cadastrais editáveis e histórico de movimentações (cada edição
   fica registrada com a diferença)
@@ -166,6 +171,7 @@ data/     Criada em runtime, fora do git:
             estoque.db                      banco
             estoque-antes-v1-*.db           backup automático antes da migração
             levantamentos/*.xlsx            planilhas guardadas no encerramento
+            fotos/<id>.jpg, <id>-mini.jpg   fotos dos itens
 ```
 
 Variáveis de ambiente: `PORT` (padrão 3001), `DATA_DIR` (padrão `./data`).

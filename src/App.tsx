@@ -13,6 +13,7 @@ import {
   total,
 } from './types';
 import { triggerDownload } from './lev';
+import { FotoError, prepararFoto } from './foto';
 import { Header, type View } from './components/Header';
 import { EstoqueView, type SortKey, type StateFilter } from './components/EstoqueView';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
@@ -394,6 +395,35 @@ export default function App() {
     [run, upsertItem, rememberLocation, toast, reloadMovements, quietError, handleApiError]
   );
 
+  /** Envia (file) ou remove (null) a foto do item. Mini primeiro; a grande publica a foto. */
+  const saveFoto = useCallback(
+    async (itemId: number, file: File | null): Promise<boolean> => {
+      try {
+        if (!file) {
+          const { item, movement } = await run(() => api.deleteFoto(itemId));
+          upsertItem(item);
+          if (movement) setMovements((prev) => [movement, ...prev]);
+          toast('Foto removida');
+          return true;
+        }
+        const { grande, mini } = await prepararFoto(file);
+        const { item, movement } = await run(async () => {
+          await api.uploadFoto(itemId, mini, 'mini');
+          return api.uploadFoto(itemId, grande, 'grande');
+        });
+        upsertItem(item);
+        setMovements((prev) => [movement, ...prev]);
+        toast(`Foto salva · ${item.name}`);
+        return true;
+      } catch (err) {
+        if (err instanceof FotoError) toast(err.message, 4000);
+        else handleApiError(err);
+        return false;
+      }
+    },
+    [run, upsertItem, toast, handleApiError]
+  );
+
   const saveDrawer = useCallback(
     async (patch: ItemPatch): Promise<DrawerSaveResult> => {
       if (drawerId == null) return { ok: false };
@@ -676,6 +706,13 @@ export default function App() {
 
   // ---- render ----
 
+  // Andamento/Encerrar mostram números do servidor: ao abrir, busca na hora em vez de esperar o
+  // polling de 20 s (senão uma mudança de situação recém-feita ainda não aparecia)
+  const levModalKind = levModal?.kind;
+  useEffect(() => {
+    if (levModalKind === 'andamento' || levModalKind === 'encerrar') reloadLight().catch(quietError);
+  }, [levModalKind, reloadLight, quietError]);
+
   if (boot) {
     return <div className="boot screen-only">Carregando…</div>;
   }
@@ -821,6 +858,7 @@ export default function App() {
             onSave={saveDrawer}
             onAlterarSituacao={() => setEstadoId(drawerItem.id)}
             onRegistrar={() => openRegistrar(drawerItem.name, drawerItem.id)}
+            onFoto={(file) => saveFoto(drawerItem.id, file)}
             onClose={() => setDrawerId(null)}
           />
         )}
@@ -835,6 +873,7 @@ export default function App() {
             initialItemId={registrar.initialItemId}
             initialLocation={lastLocation}
             onSubmit={submitRegistro}
+            onFoto={saveFoto}
             onClose={() => setRegistrar(null)}
           />
         )}

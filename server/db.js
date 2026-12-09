@@ -140,6 +140,12 @@ db.exec(`
   );
 `);
 
+// Foto do item (Fase 1.1): só uma coluna nova, aditiva e idempotente — sem backup.
+// Os arquivos ficam em DATA_DIR/fotos/<id>.jpg (grande) e <id>-mini.jpg (miniatura da lista).
+addColumn('items', 'foto_ts', 'INTEGER');
+export const FOTOS_DIR = path.join(DATA_DIR, 'fotos');
+fs.mkdirSync(FOTOS_DIR, { recursive: true });
+
 // ---------- configurações ----------
 
 export function getSetting(key, fallback = '') {

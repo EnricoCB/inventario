@@ -2,9 +2,11 @@ import { useState } from 'react';
 import type { Conservacao, Item, Movement } from '../types';
 import { CONSERVACAO, UNITS, isLow, kindLabel, mergePatrimonios3, parsePatrimonios, total } from '../types';
 import type { ItemFields, ItemPatch } from '../api';
+import { fotoUrl } from '../api';
 import { REDUNDANT_NOTES, fmtDate, moveDelta, moveDetail } from '../format';
 import { ConservacaoSeg, LocationInput } from './fields';
 import { ItemBadges } from './EstoqueView';
+import { CameraIcon, FotoPickButton, FotoViewer } from './Foto';
 
 /** conflict: 409 'alterado' — outra pessoa mudou estes campos enquanto a pessoa editava. */
 export type DrawerSaveResult = { ok: boolean; conflict?: { item: Item; campos: string[] } };
@@ -20,6 +22,8 @@ interface Props {
   onSave: (patch: ItemPatch) => Promise<DrawerSaveResult>;
   onAlterarSituacao: () => void;
   onRegistrar: () => void;
+  /** envia (File) ou remove (null) a foto; true se deu certo */
+  onFoto: (file: File | null) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -84,8 +88,21 @@ export function ItemDrawer({
   onSave,
   onAlterarSituacao,
   onRegistrar,
+  onFoto,
   onClose,
 }: Props) {
+  const [fotoBusy, setFotoBusy] = useState(false);
+  const [fotoOpen, setFotoOpen] = useState(false);
+  const foto = async (file: File | null) => {
+    if (fotoBusy) return;
+    if (!file && !window.confirm('Remover a foto deste item?')) return;
+    setFotoBusy(true);
+    try {
+      await onFoto(file);
+    } finally {
+      setFotoBusy(false);
+    }
+  };
   // Só o que foi editado fica no estado; o resto acompanha o item mais recente (recarga a cada 20 s).
   // Assim o PATCH manda só os campos alterados e não apaga o que outra pessoa registrou.
   // `origins` guarda, por campo editado, o valor do item quando a pessoa começou a editar: vai no
@@ -180,6 +197,28 @@ export function ItemDrawer({
           <button className="drawer-close" onClick={onClose} aria-label="Fechar">✕</button>
         </div>
         <div className="drawer-body">
+          {item.fotoTs != null ? (
+            <div className="drawer-foto">
+              <button type="button" className="drawer-foto-img" onClick={() => setFotoOpen(true)} aria-label="Ampliar foto">
+                <img src={fotoUrl(item)} alt={item.name} />
+              </button>
+              <div className="drawer-foto-actions">
+                <FotoPickButton className="link-btn" disabled={fotoBusy} onFile={(f) => foto(f)}>
+                  {fotoBusy ? 'Enviando…' : 'Trocar foto'}
+                </FotoPickButton>
+                <button type="button" className="link-btn danger" disabled={fotoBusy} onClick={() => foto(null)}>
+                  Remover foto
+                </button>
+              </div>
+            </div>
+          ) : (
+            <FotoPickButton className="drawer-foto-add" disabled={fotoBusy} onFile={(f) => foto(f)}>
+              <CameraIcon /> {fotoBusy ? 'Enviando foto…' : 'Adicionar foto'}
+            </FotoPickButton>
+          )}
+          {fotoOpen && item.fotoTs != null && (
+            <FotoViewer src={fotoUrl(item)} alt={item.name} onClose={() => setFotoOpen(false)} />
+          )}
           <div className="drawer-section-title">Situação</div>
           <div className="sit-grid">
             <div className="sit-cell">

@@ -36,6 +36,8 @@ export interface Item {
   createdBy: string;
   createdAt: number;
   updatedAt: number;
+  /** carimbo da foto atual (null = sem foto) */
+  fotoTs: number | null;
 }
 
 export type MovementKind = 'cadastro' | 'mov' | 'levantamento' | 'zerar' | 'estado' | 'edicao';

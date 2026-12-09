@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Conservacao, Item, Lev } from '../types';
 import { CATALOGO, PATRIMONIO_CATEGORIES, UNITS, findByName, normalizeName, patrimonioLines, total } from '../types';
 import type { NewItemPayload, RegistrarPayload } from '../api';
+import { fotoUrl } from '../api';
+import { CameraIcon, FotoPickButton } from './Foto';
 import { Sheet } from './Sheet';
 import { ConservacaoSeg, LocationInput, Stepper, toCount } from './fields';
 
@@ -24,6 +26,8 @@ interface Props {
   /** último local usado neste aparelho */
   initialLocation: string;
   onSubmit: (req: RegistroRequest) => Promise<RegistroResult>;
+  /** envia a foto escolhida depois que o registro foi salvo (em segundo plano) */
+  onFoto: (itemId: number, file: File) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -65,6 +69,7 @@ export function RegistrarSheet({
   initialItemId,
   initialLocation,
   onSubmit,
+  onFoto,
   onClose,
 }: Props) {
   const [form, setForm] = useState<Form>(() => ({
@@ -83,6 +88,17 @@ export function RegistrarSheet({
   // item escolhido pelo id (drawer ou sugestão): bancos antigos podem ter nomes que só diferem por
   // acento/espaço ("Memória RAM DDR4" e "Memoria RAM DDR4") e o nome sozinho pegaria o primeiro
   const [pickedId, setPickedId] = useState<number | null>(initialItemId ?? null);
+  const [foto, setFoto] = useState<File | null>(null);
+  const [fotoPreview, setFotoPreview] = useState('');
+  useEffect(() => {
+    if (!foto) {
+      setFotoPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(foto);
+    setFotoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [foto]);
   const [showPat, setShowPat] = useState(false);
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
@@ -152,7 +168,7 @@ export function RegistrarSheet({
   const patLines = patrimonioLines(form.patrimonios).length;
   const patCategory = match ? match.category : form.category;
   const patVisible = showPat || PATRIMONIO_CATEGORIES.includes(patCategory) || form.patrimonios.trim() !== '';
-  const dirty = form.name.trim() !== '' || soma > 0 || form.patrimonios.trim() !== '' || form.note.trim() !== '';
+  const dirty = form.name.trim() !== '' || soma > 0 || form.patrimonios.trim() !== '' || form.note.trim() !== '' || foto != null;
 
   const onName = (v: string) => {
     const cat = CATALOGO.find((c) => normalizeName(c.name) === normalizeName(v));
@@ -263,6 +279,11 @@ export function RegistrarSheet({
     setBusy(true);
     try {
       const res = await onSubmit(req);
+      if (res.ok && foto) {
+        // a foto sobe em segundo plano: "Salvar e próximo" não espera o envio
+        void onFoto(res.item.id, foto);
+        setFoto(null);
+      }
       if (res.ok) {
         if (!next) {
           onClose();
@@ -492,6 +513,30 @@ export function RegistrarSheet({
         <div>
           <label className="field-label">Conservação</label>
           <ConservacaoSeg value={form.conservacao} onChange={(v) => set({ conservacao: v })} />
+        </div>
+
+        <div>
+          <label className="field-label">
+            Foto <span className="field-label-hint">opcional · ajuda a reconhecer o item</span>
+          </label>
+          <div className="reg-foto">
+            {fotoPreview ? (
+              <img className="reg-foto-thumb" src={fotoPreview} alt="Foto escolhida" />
+            ) : match && match.fotoTs != null ? (
+              <img className="reg-foto-thumb" src={fotoUrl(match, 'mini')} alt={`Foto atual: ${match.name}`} />
+            ) : null}
+            <FotoPickButton className="btn-secondary reg-foto-btn" onFile={setFoto}>
+              <CameraIcon /> {foto || (match && match.fotoTs != null) ? 'Trocar foto' : 'Tirar ou escolher foto'}
+            </FotoPickButton>
+            {foto && (
+              <button type="button" className="link-btn" onClick={() => setFoto(null)}>
+                Desfazer
+              </button>
+            )}
+          </div>
+          {match && match.fotoTs != null && (
+            <div className="field-hint">{foto ? 'A foto nova vai substituir a atual.' : 'Este item já tem foto.'}</div>
+          )}
         </div>
 
         {patVisible ? (

@@ -1,7 +1,9 @@
 // Carrega dados de demonstração (itens nas categorias novas, com defeito/descarte, locais e tombos).
 // Uso: npm run seed        — só executa se o banco estiver vazio
 //      npm run seed -- --force  — apaga movimentações, levantamentos e itens e recarrega
-import { db } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { db, FOTOS_DIR } from './db.js';
 
 const force = process.argv.includes('--force');
 const count = db.prepare('SELECT COUNT(*) AS n FROM items').get().n;
@@ -121,6 +123,8 @@ db.transaction(() => {
     db.prepare('DELETE FROM lev_snapshots').run();
     db.prepare('DELETE FROM levantamentos').run();
     db.prepare('DELETE FROM items').run();
+    // fotos dos itens apagados (os ids novos não se repetem, mas não deixa lixo na pasta)
+    for (const f of fs.readdirSync(FOTOS_DIR)) fs.rmSync(path.join(FOTOS_DIR, f), { force: true });
   }
   for (const it of ITEMS) {
     const row = {

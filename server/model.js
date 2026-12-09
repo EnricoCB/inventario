@@ -18,6 +18,8 @@ export const itemRow = (r) =>
     patrimonios: r.patrimonios,
     reporFlag: !!r.repor_flag,
     createdBy: r.created_by,
+    /** carimbo da foto atual (null = sem foto); entra na URL para o cache do navegador */
+    fotoTs: r.foto_ts ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };

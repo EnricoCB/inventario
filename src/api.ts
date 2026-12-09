@@ -128,6 +128,28 @@ export const api = {
   estado: (id: number, data: EstadoPayload) =>
     post<{ item: Item; movement: Movement | null }>(`/items/${id}/estado`, data),
 
+  // foto (corpo binário JPEG; o aparelho já reduziu a imagem)
+  uploadFoto: async (id: number, blob: Blob, tam: 'grande' | 'mini') => {
+    const res = await fetch(`/api/items/${id}/foto?tam=${tam}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: blob,
+    });
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* sem corpo */
+    }
+    if (!res.ok) {
+      const msg = res.status === 413 ? 'Foto grande demais' : body && 'error' in body ? String(body.error) : `Erro ${res.status}`;
+      throw new ApiError(res.status, msg, body);
+    }
+    return body as unknown as { ok?: true; item: Item; movement: Movement };
+  },
+  deleteFoto: (id: number) =>
+    request<{ item: Item; movement: Movement | null }>(`/items/${id}/foto`, { method: 'DELETE' }),
+
   // movimentações
   movements: (filters: { itemId?: number; levId?: number; kind?: MovementKind } = {}) =>
     request<Movement[]>(`/movements${qs(filters)}`),
@@ -143,6 +165,10 @@ export const api = {
 };
 
 /** Downloads: um <a href download> comum basta (autenticado pelo cookie de sessão). */
+/** URL da foto do item (?v= muda a cada troca, então o navegador pode guardar em cache). */
+export const fotoUrl = (item: Pick<Item, 'id' | 'fotoTs'>, tam: 'grande' | 'mini' = 'grande') =>
+  item.fotoTs == null ? '' : `/api/items/${item.id}/foto?${tam === 'mini' ? 'tam=mini&' : ''}v=${item.fotoTs}`;
+
 export const downloads = {
   levPlanilha: (id: number) => `/api/levantamentos/${id}/planilha.xlsx`,
   estoquePlanilha: '/api/export/planilha.xlsx',

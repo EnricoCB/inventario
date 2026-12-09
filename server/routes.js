@@ -1,5 +1,7 @@
-import { Router } from 'express';
-import { db, getSetting, setSetting } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { Router } from 'express';
+import { db, getSetting, setSetting, FOTOS_DIR } from './db.js';
 import {
   hashPassword,
   verifyPassword,
@@ -648,6 +650,72 @@ api.get(
     if (lev.closed_at != null) return sendXlsx(res, await closedPlanilhaBuffer(lev, req.user.name), filename);
     const buf = await planilhaBuffer(collectPlanilha({ levId: lev.id, emitidoPor: req.user.name }));
     sendXlsx(res, buf, filename);
+  })
+);
+
+// ---------- foto do item ----------
+// O celular reduz a foto antes de enviar (JPEG ~1600px e miniatura ~320px), então o servidor
+// só confere que é um JPEG e grava. Corpo binário (image/jpeg), fora do parser JSON.
+
+const fotoFile = (id, tam) => path.join(FOTOS_DIR, `${id}${tam === 'mini' ? '-mini' : ''}.jpg`);
+const isJpeg = (buf) => Buffer.isBuffer(buf) && buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+const setFotoTs = db.prepare('UPDATE items SET foto_ts = ?, updated_at = ? WHERE id = ?');
+
+/** PUT /items/:id/foto?tam=mini|grande — envie a mini primeiro; a grande publica a foto (foto_ts). */
+api.put(
+  '/items/:id/foto',
+  express.raw({ type: ['image/jpeg', 'application/octet-stream'], limit: '6mb' }),
+  h((req, res) => {
+    const item = getItemOr404(req.params.id);
+    const tam = req.query.tam === 'mini' ? 'mini' : 'grande';
+    if (!isJpeg(req.body)) throw new HttpError(400, 'Envie uma imagem JPEG', { code: 'foto_invalida' });
+    const file = fotoFile(item.id, tam);
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, req.body);
+    fs.renameSync(tmp, file);
+    if (tam === 'mini') return res.json({ ok: true });
+
+    const now = Date.now();
+    const body = db.transaction(() => {
+      const had = stmts.itemById.get(item.id).foto_ts != null;
+      setFotoTs.run(now, now, item.id);
+      const movement = recordMovement({
+        itemId: item.id, kind: 'edicao', note: had ? 'Foto: trocada' : 'Foto: adicionada', who: req.user.name, ts: now,
+      });
+      return { item: itemRow(stmts.itemById.get(item.id)), movement };
+    })();
+    res.json(body);
+  })
+);
+
+/** GET /items/:id/foto?tam=mini — a URL leva ?v=<fotoTs>, então pode ficar em cache. */
+api.get(
+  '/items/:id/foto',
+  h((req, res) => {
+    const item = getItemOr404(req.params.id);
+    const tam = req.query.tam === 'mini' ? 'mini' : 'grande';
+    let file = fotoFile(item.id, tam);
+    if (item.foto_ts == null) throw new HttpError(404, 'Item sem foto');
+    if (!fs.existsSync(file)) file = fotoFile(item.id, tam === 'mini' ? 'grande' : 'mini');
+    if (!fs.existsSync(file)) throw new HttpError(404, 'Foto não encontrada');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.type('jpeg').sendFile(file);
+  })
+);
+
+api.delete(
+  '/items/:id/foto',
+  h((req, res) => {
+    const item = getItemOr404(req.params.id);
+    if (item.foto_ts == null) return res.json({ item: itemRow(item), movement: null });
+    const now = Date.now();
+    const body = db.transaction(() => {
+      setFotoTs.run(null, now, item.id);
+      const movement = recordMovement({ itemId: item.id, kind: 'edicao', note: 'Foto: removida', who: req.user.name, ts: now });
+      return { item: itemRow(stmts.itemById.get(item.id)), movement };
+    })();
+    for (const tam of ['grande', 'mini']) fs.rmSync(fotoFile(item.id, tam), { force: true });
+    res.json(body);
   })
 );
 
