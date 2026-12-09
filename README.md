@@ -145,9 +145,13 @@ Menu **Empréstimos** (no celular, a segunda aba; o botão do meio vira **Empres
 
 1. **Novo empréstimo** → digite o nome, login ou matrícula: o app procura no **Active Directory**
    (e nas pessoas que já pegaram algo). Sem AD, dá para cadastrar a pessoa à mão.
-2. Escolha os itens (quantidade e, se quiser, os tombos que saíram), o **prazo** (Hoje, Amanhã,
+2. Se for **estudante**, dá para vincular um(a) **professor(a) responsável** (opcional): a busca
+   mostra só professores do AD, ou digite o nome de quem não está no AD. Também dá para vincular,
+   trocar ou tirar depois, no detalhe do empréstimo. O(a) responsável aparece no termo (com linha
+   de assinatura), na lista, na planilha e recebe **cópia** dos e-mails de cobrança.
+3. Escolha os itens (quantidade e, se quiser, os tombos que saíram), o **prazo** (Hoje, Amanhã,
    3 dias, 1 semana, 15 dias, 30 dias ou uma data) e a finalidade.
-3. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
+4. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
 
 O que sai fica na coluna **Emprestado** do item (não some do estoque: o total continua contando) e
 o detalhe do item mostra **com quem está**. Estados: **Em dia**, **Vence hoje**, **Atrasado**

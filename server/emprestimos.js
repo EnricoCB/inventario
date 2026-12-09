@@ -41,6 +41,9 @@ const q = {
   devolveLinha: db.prepare('UPDATE emprestimo_itens SET ok = ok + ?, defeito = defeito + ?, perdido = perdido + ? WHERE id = ?'),
   fechar: db.prepare('UPDATE emprestimos SET fechado_em = ? WHERE id = ?'),
   cancelar: db.prepare('UPDATE emprestimos SET cancelado = 1, fechado_em = ? WHERE id = ?'),
+  responsavel: db.prepare(
+    'UPDATE emprestimos SET resp_id = @id, resp_nome = @nome, resp_email = @email, resp_setor = @setor, resp_login = @login WHERE id = @empId'
+  ),
   renovar: db.prepare('UPDATE emprestimos SET prazo = ?, renovacoes = renovacoes + 1 WHERE id = ?'),
   itemQty: db.prepare('UPDATE items SET qty = qty + @uso, qty_defeito = qty_defeito + @defeito, updated_at = @now WHERE id = @id'),
   pessoaById: db.prepare('SELECT * FROM pessoas WHERE id = ?'),
@@ -99,6 +102,9 @@ function empRow(e, linhas, eventos) {
       matricula: e.pessoa_matricula,
       telefone: e.pessoa_telefone,
     },
+    responsavel: e.resp_nome
+      ? { id: e.resp_id ?? null, nome: e.resp_nome, email: e.resp_email, setor: e.resp_setor, login: e.resp_login }
+      : null,
     finalidade: e.finalidade,
     saiuEm: e.saiu_em,
     prazo: e.prazo,
@@ -211,6 +217,27 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     return q.pessoaById.get(info.lastInsertRowid);
   }
 
+  /** Professor(a) responsável (opcional; só para estudante). Vazio → null. */
+  function resolverResponsavel(r, pessoa, now) {
+    if (r == null || r === '' || (typeof r === 'object' && !r.id && !String(r.nome ?? '').trim())) return null;
+    if (pessoa.tipo !== 'estudante') {
+      throw new HttpError(400, 'Professor(a) responsável só se aplica a estudante', { code: 'responsavel_invalido' });
+    }
+    const resp = resolverPessoa({ ...r, tipo: r.tipo ?? 'professor' }, now);
+    if (resp.id === pessoa.id) throw new HttpError(400, 'O responsável não pode ser o próprio estudante', { code: 'responsavel_invalido' });
+    if (resp.tipo !== 'professor') {
+      throw new HttpError(400, `${resp.nome} não está como professor(a)`, { code: 'responsavel_invalido' });
+    }
+    return resp;
+  }
+  const respParams = (resp) => ({
+    id: resp?.id ?? null,
+    nome: resp?.nome ?? '',
+    email: resp?.email ?? '',
+    setor: resp?.setor ?? '',
+    login: resp?.login ?? '',
+  });
+
   // ---------- pessoas ----------
 
   /** Busca no AD (se configurado) + pessoas já usadas antes. O AD fora do ar não impede o resto. */
@@ -229,7 +256,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       const configurado = adConfigurado();
       if (configurado && termo.length >= 2) {
         try {
-          ad = await buscarAD(termo, 20);
+          ad = await buscarAD(termo, req.query.tipo ? 40 : 20);
         } catch (err) {
           aviso = err.muitos ? err.message : explicarErroAd(err);
         }
@@ -243,7 +270,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         }),
         ...locais.filter((p) => !p.login || !ad.some((a) => a.login.toLowerCase() === p.login.toLowerCase())),
       ];
-      res.json({ resultados, adConfigurado: configurado, aviso });
+      const tipo = TIPOS_PESSOA.includes(req.query.tipo) ? req.query.tipo : null;
+      res.json({ resultados: tipo ? resultados.filter((p) => p.tipo === tipo) : resultados, adConfigurado: configurado, aviso });
     })
   );
 
@@ -318,6 +346,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
           criadoPor: req.user.name,
         });
         const empId = info.lastInsertRowid;
+        const resp = resolverResponsavel(b.responsavel, pessoa, now);
+        if (resp) q.responsavel.run({ ...respParams(resp), empId });
         const somaPorItem = new Map();
         const partes = [];
         for (const l of linhas) {
@@ -344,7 +374,11 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
           });
           partes.push(`${qtd} ${it.unit} ${it.name}`);
         }
-        q.insEvento.run(empId, 'saida', `${partes.join(' · ')} · prazo ${fmtData(prazo)}`, req.user.name, now);
+        q.insEvento.run(
+          empId, 'saida',
+          `${partes.join(' · ')} · prazo ${fmtData(prazo)}${resp ? ` · responsável: ${resp.nome}` : ''}`,
+          req.user.name, now
+        );
         return empId;
       })();
       res.status(201).json(detalhe(id));
@@ -417,6 +451,28 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         const prazo = parsePrazo(req.body?.prazo, now);
         q.renovar.run(prazo, e.id);
         q.insEvento.run(e.id, 'renovacao', `Prazo ${fmtData(e.prazo)} → ${fmtData(prazo)}`, req.user.name, now);
+        return detalhe(e.id);
+      })();
+      res.json(out);
+    })
+  );
+
+  /** Vincular, trocar ou tirar o(a) professor(a) responsável: { responsavel: {...} | null } */
+  api.put(
+    '/emprestimos/:id/responsavel',
+    h((req, res) => {
+      const now = Date.now();
+      const out = db.transaction(() => {
+        const e = getEmp(req.params.id);
+        if (e.cancelado) throw new HttpError(409, 'Empréstimo cancelado', { code: 'cancelado' });
+        const aluno = q.pessoaById.get(e.pessoa_id) ?? { id: e.pessoa_id, tipo: e.pessoa_tipo };
+        const resp = resolverResponsavel(req.body?.responsavel, { ...aluno, tipo: e.pessoa_tipo }, now);
+        if ((resp?.id ?? null) === (e.resp_id ?? null) && (resp?.nome ?? '') === e.resp_nome) return detalhe(e.id);
+        q.responsavel.run({ ...respParams(resp), empId: e.id });
+        const det = resp
+          ? e.resp_nome ? `${e.resp_nome} → ${resp.nome}` : resp.nome
+          : `${e.resp_nome} removido(a)`;
+        q.insEvento.run(e.id, 'responsavel', det, req.user.name, now);
         return detalhe(e.id);
       })();
       res.json(out);

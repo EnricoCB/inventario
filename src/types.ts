@@ -494,15 +494,25 @@ export interface EmprestimoLinha {
 
 export interface EmprestimoEvento {
   id: number;
-  tipo: 'saida' | 'devolucao' | 'renovacao' | 'cancelamento' | 'nota' | 'cobranca';
+  tipo: 'saida' | 'devolucao' | 'renovacao' | 'cancelamento' | 'nota' | 'cobranca' | 'responsavel';
   detalhe: string;
   who: string;
   ts: number;
 }
 
+export interface Responsavel {
+  id: number | null;
+  nome: string;
+  email: string;
+  setor: string;
+  login: string;
+}
+
 export interface Emprestimo {
   id: number;
   pessoa: Omit<Pessoa, 'fonte' | 'cargo'> & { id: number };
+  /** professor(a) responsável (opcional, só quando quem leva é estudante) */
+  responsavel: Responsavel | null;
   finalidade: string;
   saiuEm: number;
   prazo: number;

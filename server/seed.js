@@ -165,7 +165,7 @@ db.transaction(() => {
     d.setHours(23, 59, 59, 999);
     return d.getTime();
   };
-  const emprestar = (p, linhas, saiuDiasAtras, prazoDias, finalidade, devolvidoDiasAtras = null) => {
+  const emprestar = (p, linhas, saiuDiasAtras, prazoDias, finalidade, devolvidoDiasAtras = null, resp = null) => {
     const saiu = now - saiuDiasAtras * D;
     const { lastInsertRowid: id } = db
       .prepare(
@@ -175,6 +175,10 @@ db.transaction(() => {
       )
       .run(p.id, p.nome, p.tipo, p.setor, p.email, p.login, p.matricula, finalidade, saiu, fim(now + prazoDias * D),
         devolvidoDiasAtras == null ? null : now - devolvidoDiasAtras * D);
+    if (resp) {
+      db.prepare('UPDATE emprestimos SET resp_id = ?, resp_nome = ?, resp_email = ?, resp_setor = ?, resp_login = ? WHERE id = ?')
+        .run(resp.id, resp.nome, resp.email, resp.setor, resp.login, id);
+    }
     for (const [nome, qtd, tombos] of linhas) {
       const it = byName(nome);
       if (!it || it.qty < qtd) continue;
@@ -209,7 +213,7 @@ db.transaction(() => {
   const fernanda = pessoa('fernanda.lima', 'Fernanda Lima', 'professor', 'Língua Portuguesa', '20170822');
   const pedro = pessoa('pedro.alves', 'Pedro Alves', 'estudante', '3º Ano B', '2023044');
   emprestar(mariana, [['Notebook Lenovo ThinkPad E14', 1, '5110']], 10, -3, 'Aulas no laboratório');
-  emprestar(lucas, [['Mouse USB', 1]], 1, 0, 'Trabalho da feira de ciências');
+  emprestar(lucas, [['Mouse USB', 1]], 1, 0, 'Trabalho da feira de ciências', null, fernanda);
   emprestar(fernanda, [['Adaptador HDMI → VGA', 1], ['Cabo HDMI', 1]], 2, 5, 'Projetor da sala 12');
   emprestar(pedro, [['Headset', 1]], 6, -2, 'Prova de inglês', 2);
 })();

@@ -1,4 +1,4 @@
-import type { AdConfig, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, User } from './types';
+import type { AdConfig, Conservacao, Emprestimo, Item, Lev, LevAtual, Andamento, Member, Movement, MovementKind, Pessoa, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -100,6 +100,8 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 export interface NovoEmprestimo {
   /** pessoa já cadastrada ({id}) ou os dados (do AD ou digitados) */
   pessoa: Partial<Pessoa>;
+  /** professor(a) responsável (opcional; só para estudante) */
+  responsavel?: Partial<Pessoa> | null;
   itens: { itemId: number; qtd: number; tombos: string }[];
   /** data de devolução (qualquer hora do dia; o servidor usa o fim do dia) */
   prazo: number;
@@ -178,6 +180,8 @@ export const api = {
   criarEmprestimo: (data: NovoEmprestimo) => post<Emprestimo>('/emprestimos', data),
   devolver: (id: number, linhas: { id: number; ok: number; defeito: number; perdido: number }[], observacao: string) =>
     post<Emprestimo>(`/emprestimos/${id}/devolver`, { linhas, observacao }),
+  definirResponsavel: (id: number, responsavel: Partial<Pessoa> | null) =>
+    put<Emprestimo>(`/emprestimos/${id}/responsavel`, { responsavel }),
   renovar: (id: number, prazo: number) => post<Emprestimo>(`/emprestimos/${id}/renovar`, { prazo }),
   cancelarEmprestimo: (id: number, motivo: string) => post<Emprestimo>(`/emprestimos/${id}/cancelar`, { motivo }),
   eventoEmprestimo: (id: number, tipo: 'nota' | 'cobranca', detalhe: string) =>
@@ -186,8 +190,10 @@ export const api = {
     request<{ emprestimoId: number; pessoa: string; tipo: string; qtd: number; tombos: string; prazo: number; estado: string }[]>(
       `/items/${itemId}/emprestimos`
     ),
-  pessoas: (q: string) =>
-    request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(`/pessoas?q=${encodeURIComponent(q)}`),
+  pessoas: (q: string, tipo?: TipoPessoa) =>
+    request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(
+      `/pessoas?q=${encodeURIComponent(q)}${tipo ? `&tipo=${tipo}` : ''}`
+    ),
   adConfig: () => request<AdConfig>('/ad/config'),
   salvarAdConfig: (data: Partial<AdConfig> & { senha?: string }) => put<AdConfig>('/ad/config', data),
   testarAd: (amostra: string) => post<{ ok: true; ms: number; exemplos: string[] }>('/ad/testar', { amostra }),

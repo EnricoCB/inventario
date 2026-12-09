@@ -97,7 +97,7 @@ export function EmprestimosView({
         (e) =>
           !k ||
           normalizeName(
-            [e.pessoa.nome, e.pessoa.login, e.pessoa.setor, e.pessoa.matricula, e.pessoa.email, `#${e.id}`, e.finalidade,
+            [e.pessoa.nome, e.pessoa.login, e.pessoa.setor, e.pessoa.matricula, e.pessoa.email, e.responsavel?.nome ?? '', `#${e.id}`, e.finalidade,
               ...e.itens.flatMap((l) => [l.item, l.tombos])].join(' ')
           ).includes(k)
       )
@@ -211,6 +211,11 @@ export function EmprestimosView({
                     <TipoBadge tipo={e.pessoa.tipo} />
                     {e.pessoa.setor && <span>{e.pessoa.setor}</span>}
                   </div>
+                  {e.responsavel && (
+                    <div className="emp-resp" title="Professor(a) responsável">
+                      Resp.: {e.responsavel.nome}
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="emp-itens" title={itensResumo(e, 99)}>

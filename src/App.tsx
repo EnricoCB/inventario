@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, downloads } from './api';
 import type { EstadoPayload, ItemPatch, LoteAcao, NovoEmprestimo } from './api';
-import type { Emprestimo, Item, Lev, LevAtual, Movement, User } from './types';
+import type { Emprestimo, Item, Lev, LevAtual, Movement, Pessoa, User } from './types';
 import {
   categoryOptions,
   hasDefect,
@@ -28,6 +28,7 @@ import {
   EmprestimoDetalhe,
   NovoEmprestimoSheet,
   RenovarSheet,
+  ResponsavelSheet,
   TermoPrint,
   TextoSheet,
 } from './components/EmprestimoSheets';
@@ -156,6 +157,7 @@ export default function App() {
   const [novoEmp, setNovoEmp] = useState<{ itemId?: number } | null>(null);
   const [devolverEmp, setDevolverEmp] = useState<Emprestimo | null>(null);
   const [renovarEmp, setRenovarEmp] = useState<Emprestimo | null>(null);
+  const [respEmp, setRespEmp] = useState<Emprestimo | null>(null);
   const [textoEmp, setTextoEmp] = useState<{ kind: 'nota' | 'cancelar'; emp: Emprestimo } | null>(null);
   const [adOpen, setAdOpen] = useState(false);
   const [termoEmp, setTermoEmp] = useState<Emprestimo | null>(null);
@@ -684,6 +686,23 @@ export default function App() {
     [renovarEmp, run, aposEmprestimo, toast, handleApiError]
   );
 
+  const salvarResponsavel = useCallback(
+    async (r: Partial<Pessoa> | null): Promise<boolean> => {
+      if (!respEmp) return false;
+      try {
+        const emp = await run(() => api.definirResponsavel(respEmp.id, r));
+        aposEmprestimo(emp);
+        setRespEmp(null);
+        toast(emp.responsavel ? `Responsável: ${emp.responsavel.nome}` : 'Responsável removido', 3200);
+        return true;
+      } catch (err) {
+        handleApiError(err);
+        return false;
+      }
+    },
+    [respEmp, run, aposEmprestimo, toast, handleApiError]
+  );
+
   const textoEmprestimo = useCallback(
     async (texto: string): Promise<boolean> => {
       if (!textoEmp) return false;
@@ -707,7 +726,10 @@ export default function App() {
   /** E-mail de cobrança (abre o programa de e-mail) e registra a cobrança no histórico. */
   const cobrar = useCallback(
     (lista: Emprestimo[]) => {
-      const comEmail = lista.filter((e) => e.pessoa.email);
+      // estudante sem e-mail mas com professor(a) responsável: a cobrança vai para o(a) professor(a)
+      const comEmail = lista.filter((e) => e.pessoa.email || e.responsavel?.email);
+      const cc = (e: Emprestimo) => (e.responsavel?.email && e.pessoa.email ? e.responsavel.email : '');
+      const para = (e: Emprestimo) => e.pessoa.email || e.responsavel?.email || '';
       if (!comEmail.length) {
         toast('Ninguém da lista tem e-mail cadastrado', 3200);
         return;
@@ -718,24 +740,33 @@ export default function App() {
       if (comEmail.length === 1) {
         const e = comEmail[0];
         const prazo = new Date(e.prazo).toLocaleDateString('pt-BR');
+        const resp = e.responsavel ? `\n\nProfessor(a) responsável: ${e.responsavel.nome}` : '';
         const corpo =
           `Olá, ${e.pessoa.nome.split(' ')[0]}!\n\n` +
           (e.estado === 'atrasado'
             ? `O prazo de devolução do empréstimo nº ${e.id} venceu em ${prazo}. Por favor, devolva ao ${org} o quanto antes:\n\n`
             : `Lembrete: o empréstimo nº ${e.id} deve ser devolvido ao ${org} até ${prazo}:\n\n`) +
-          `${itens(e)}\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
-        href = `mailto:${encodeURIComponent(e.pessoa.email)}?subject=${encodeURIComponent(`Devolução de equipamento — empréstimo nº ${e.id}`)}&body=${encodeURIComponent(corpo)}`;
+          `${itens(e)}${resp}\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
+        href =
+          `mailto:${encodeURIComponent(para(e))}?` +
+          (cc(e) ? `cc=${encodeURIComponent(cc(e))}&` : '') +
+          `subject=${encodeURIComponent(`Devolução de equipamento — empréstimo nº ${e.id}`)}&body=${encodeURIComponent(corpo)}`;
       } else {
         const corpo =
           `Olá!\n\nConsta em nosso controle um empréstimo de equipamento do ${org} com o prazo de devolução vencido em seu nome. ` +
           `Por favor, procure o ${org} para devolver ou renovar o empréstimo.\n\nSe já devolveu, desconsidere esta mensagem.\n\n${org}`;
-        href = `mailto:?bcc=${encodeURIComponent(comEmail.map((e) => e.pessoa.email).join(','))}&subject=${encodeURIComponent('Equipamento emprestado com prazo vencido')}&body=${encodeURIComponent(corpo)}`;
+        const todos = [...new Set(comEmail.flatMap((e) => [para(e), cc(e)]).filter(Boolean))];
+        href = `mailto:?bcc=${encodeURIComponent(todos.join(','))}&subject=${encodeURIComponent('Equipamento emprestado com prazo vencido')}&body=${encodeURIComponent(corpo)}`;
       }
       window.location.href = href;
-      Promise.all(comEmail.map((e) => api.eventoEmprestimo(e.id, 'cobranca', `E-mail para ${e.pessoa.email}`)))
+      Promise.all(
+        comEmail.map((e) =>
+          api.eventoEmprestimo(e.id, 'cobranca', `E-mail para ${para(e)}${cc(e) ? ` (cópia: ${cc(e)})` : ''}`)
+        )
+      )
         .then((emps) => emps.forEach(aposEmprestimo))
         .catch(quietError);
-      toast(comEmail.length === 1 ? `E-mail para ${comEmail[0].pessoa.email}` : `E-mail para ${comEmail.length} pessoas (em cópia oculta)`, 3600);
+      toast(comEmail.length === 1 ? `E-mail para ${para(comEmail[0])}${cc(comEmail[0]) ? ' (cópia ao professor)' : ''}` : `E-mail para ${comEmail.length} pessoas (em cópia oculta)`, 3600);
     },
     [orgName, toast, aposEmprestimo, quietError]
   );
@@ -1121,7 +1152,7 @@ export default function App() {
   const estadoItem = estadoId != null ? items.find((i) => i.id === estadoId) : undefined;
   const andamentoOpen = levModal?.kind === 'andamento' && !!lev && lev.id === levModal.levId;
   const overlayOpen = andamentoOpen || levModal?.kind === 'encerrar' || !!resumoLev || !!userModal || iniciarOpen;
-  const sheetOpen = !!registrar || estadoId != null || overlayOpen || !!novoEmp || !!empOpen || !!devolverEmp || !!renovarEmp || adOpen;
+  const sheetOpen = !!registrar || estadoId != null || overlayOpen || !!novoEmp || !!empOpen || !!devolverEmp || !!renovarEmp || !!respEmp || adOpen;
   // o Encerrar mostra o levantamento que foi aberto nele (o andamento só enquanto ele seguir aberto)
   const encerrarTarget = levModal?.kind === 'encerrar' ? levModal.lev : null;
   const encerrarAndamento = encerrarTarget && lev?.id === encerrarTarget.id ? levAtual.andamento : null;
@@ -1420,6 +1451,7 @@ export default function App() {
               onRenovar={() => setRenovarEmp(empOpen)}
               onCancelar={() => setTextoEmp({ kind: 'cancelar', emp: empOpen })}
               onNota={() => setTextoEmp({ kind: 'nota', emp: empOpen })}
+              onResponsavel={() => setRespEmp(empOpen)}
               onTermo={() => imprimirTermo(empOpen)}
               onCobrar={() => cobrar([empOpen])}
               onAbrirItem={(itemId) => {
@@ -1436,6 +1468,11 @@ export default function App() {
         </Exit>
         <Exit show={!!devolverEmp}>
           {devolverEmp && <DevolverSheet emp={devolverEmp} onSubmit={devolverEmprestimo} onClose={() => setDevolverEmp(null)} />}
+        </Exit>
+        <Exit show={!!respEmp}>
+          {respEmp && (
+            <ResponsavelSheet emp={respEmp} onSubmit={salvarResponsavel} onAuthError={handleApiError} onClose={() => setRespEmp(null)} />
+          )}
         </Exit>
         <Exit show={!!renovarEmp}>
           {renovarEmp && <RenovarSheet emp={renovarEmp} onSubmit={renovarEmprestimo} onClose={() => setRenovarEmp(null)} />}

@@ -220,6 +220,12 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_emp_eventos ON emprestimo_eventos(emprestimo_id);
 `);
+// professor(a) responsável (opcional) quando quem leva é estudante — retrato do momento do empréstimo
+addColumn('emprestimos', 'resp_id', 'INTEGER REFERENCES pessoas(id)');
+addColumn('emprestimos', 'resp_nome', "TEXT NOT NULL DEFAULT ''");
+addColumn('emprestimos', 'resp_email', "TEXT NOT NULL DEFAULT ''");
+addColumn('emprestimos', 'resp_setor', "TEXT NOT NULL DEFAULT ''");
+addColumn('emprestimos', 'resp_login', "TEXT NOT NULL DEFAULT ''");
 
 // ---------- configurações ----------
 

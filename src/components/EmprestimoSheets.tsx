@@ -71,6 +71,176 @@ export function PrazoPicker({ value, onChange, base = hoje0() }: { value: number
   );
 }
 
+
+// ------------------------------------------------------------------ professor(a) responsável
+
+/** Busca só professores (AD + já usados) ou deixa digitar nome/e-mail de quem não está no AD. */
+export function ResponsavelPicker({
+  value,
+  onChange,
+  onAuthError,
+  autoFocus,
+}: {
+  value: Partial<Pessoa> | null;
+  onChange: (p: Partial<Pessoa> | null) => void;
+  onAuthError: (err: unknown) => void;
+  autoFocus?: boolean;
+}) {
+  const [busca, setBusca] = useState('');
+  const [resultados, setResultados] = useState<Pessoa[]>([]);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  const [manual, setManual] = useState<null | { nome: string; email: string; setor: string }>(null);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const termo = busca.trim();
+    const n = ++seq.current;
+    if (value || manual) return;
+    const t = setTimeout(
+      () => {
+        setBuscando(true);
+        api
+          .pessoas(termo, 'professor')
+          .then((r) => {
+            if (n !== seq.current) return;
+            setResultados(r.resultados.slice(0, 8));
+            setAviso(r.aviso);
+          })
+          .catch((err) => {
+            if (err instanceof ApiError && err.status === 401) onAuthError(err);
+          })
+          .finally(() => n === seq.current && setBuscando(false));
+      },
+      termo ? 280 : 0
+    );
+    return () => clearTimeout(t);
+  }, [busca, value, manual, onAuthError]);
+
+  if (value) return <PessoaChip p={{ tipo: 'professor', ...value } as Pessoa} onRemove={() => onChange(null)} />;
+
+  if (manual) {
+    const upd = (patch: Partial<typeof manual>) => {
+      const m = { ...manual, ...patch };
+      setManual(m);
+    };
+    return (
+      <div className="manual-form">
+        <div className="manual-head">
+          <span className="field-label">Professor(a) sem cadastro no AD</span>
+          <button type="button" className="link-btn" onClick={() => setManual(null)}>Voltar para a busca</button>
+        </div>
+        <input className="field-input" value={manual.nome} onChange={(e) => upd({ nome: e.target.value })} placeholder="Nome do(a) professor(a) *" maxLength={120} autoFocus />
+        <div className="manual-grid">
+          <input className="field-input" value={manual.setor} onChange={(e) => upd({ setor: e.target.value })} placeholder="Disciplina" maxLength={120} />
+          <input className="field-input" type="email" value={manual.email} onChange={(e) => upd({ email: e.target.value })} placeholder="E-mail" maxLength={160} />
+        </div>
+        <div className="resp-manual-foot">
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={!manual.nome.trim()}
+            onClick={() => onChange({ nome: manual.nome.trim(), email: manual.email.trim(), setor: manual.setor.trim(), tipo: 'professor', fonte: 'manual' })}
+          >
+            <Icon name="check" size={15} /> Usar este nome
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pessoa-busca">
+      <label className="search-wrap">
+        <Icon name="search" />
+        <input
+          className="search-input"
+          type="search"
+          value={busca}
+          onChange={(e) => setBusca(e.target.value)}
+          placeholder="Buscar professor(a) pelo nome ou login"
+          aria-label="Buscar professor responsável"
+          autoFocus={autoFocus}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && resultados[0]) {
+              e.preventDefault();
+              onChange(resultados[0]);
+            }
+          }}
+        />
+        {buscando && <span className="spin" aria-hidden="true" />}
+      </label>
+      {aviso && <div className="reg-notice" role="alert">{aviso}</div>}
+      {resultados.length > 0 && (
+        <div className="pessoa-results" role="listbox" aria-label="Professores">
+          {resultados.map((p) => (
+            <button key={`${p.fonte}-${p.login || p.id}-${p.nome}`} type="button" role="option" className="pessoa-row" onClick={() => onChange(p)}>
+              <Avatar nome={p.nome} tipo={p.tipo} />
+              <span className="pessoa-row-txt">
+                <span className="pessoa-row-nome">
+                  {p.nome} {p.fonte === 'ad' && <span className="ad-tag">AD</span>}
+                </span>
+                <span className="pessoa-row-sub">{[p.setor, p.login, p.email].filter(Boolean).join(' · ')}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {busca.trim().length >= 2 && !buscando && resultados.length === 0 && !aviso && (
+        <div className="field-hint">Nenhum(a) professor(a) encontrado(a) com "{busca.trim()}".</div>
+      )}
+      <button type="button" className="link-btn manual-link" onClick={() => setManual({ nome: busca.trim(), email: '', setor: '' })}>
+        <Icon name="user" size={15} /> Professor(a) que não está no AD
+      </button>
+    </div>
+  );
+}
+
+/** Vincular / trocar / tirar o(a) responsável depois do empréstimo feito. */
+export function ResponsavelSheet({
+  emp,
+  onSubmit,
+  onAuthError,
+  onClose,
+}: {
+  emp: Emprestimo;
+  onSubmit: (r: Partial<Pessoa> | null) => Promise<boolean>;
+  onAuthError: (err: unknown) => void;
+  onClose: () => void;
+}) {
+  const [resp, setResp] = useState<Partial<Pessoa> | null>(emp.responsavel ? { ...emp.responsavel, tipo: 'professor' } : null);
+  const [busy, setBusy] = useState(false);
+  const mudou = (resp?.nome ?? '') !== (emp.responsavel?.nome ?? '') || (resp?.id ?? null) !== (emp.responsavel?.id ?? null);
+  const salvar = async () => {
+    if (busy) return;
+    setBusy(true);
+    const ok = await onSubmit(resp);
+    if (!ok) setBusy(false);
+  };
+  return (
+    <Sheet
+      title="Professor(a) responsável"
+      sub={`#${emp.id} · ${emp.pessoa.nome}`}
+      onClose={onClose}
+      dirty={mudou}
+      footer={
+        <>
+          <button type="button" className="btn-cancel" onClick={onClose}>Cancelar</button>
+          <div className="sheet-foot-spacer" />
+          <button type="button" className="btn-save" disabled={busy || !mudou} onClick={salvar}>
+            {busy ? 'Salvando…' : resp ? 'Salvar responsável' : 'Remover responsável'}
+          </button>
+        </>
+      }
+    >
+      <p className="field-hint resp-explica">
+        Opcional. Quem acompanha o(a) estudante: aparece no termo e recebe cópia das cobranças.
+      </p>
+      <ResponsavelPicker value={resp} onChange={setResp} onAuthError={onAuthError} autoFocus />
+    </Sheet>
+  );
+}
+
 // ------------------------------------------------------------------ novo empréstimo
 
 interface Linha {
@@ -105,6 +275,7 @@ export function NovoEmprestimoSheet({
   const [linhas, setLinhas] = useState<Linha[]>(() =>
     initialItemId ? [{ itemId: initialItemId, qtd: '1', tombos: [], tombosLivre: '' }] : []
   );
+  const [responsavel, setResponsavel] = useState<Partial<Pessoa> | null>(null);
   const [itemBusca, setItemBusca] = useState('');
   const [prazo, setPrazo] = useState(() => hoje0() + 7 * DIA);
   const [finalidade, setFinalidade] = useState('');
@@ -177,6 +348,7 @@ export function NovoEmprestimoSheet({
     try {
       const ok = await onSubmit({
         pessoa: p,
+        responsavel: p.tipo === 'estudante' ? responsavel : null,
         itens: linhas.map((l) => ({
           itemId: l.itemId,
           qtd: toCount(l.qtd),
@@ -287,6 +459,14 @@ export function NovoEmprestimoSheet({
             <button type="button" className="link-btn manual-link" onClick={escolherManual}>
               <Icon name="user" size={15} /> Cadastrar pessoa que não está no AD
             </button>
+          </div>
+        )}
+        {(pessoa?.tipo ?? manual?.tipo) === 'estudante' && (pessoa || manual?.nome.trim()) && (
+          <div className="resp-bloco">
+            <div className="resp-titulo">
+              Professor(a) responsável <span className="opcional">opcional</span>
+            </div>
+            <ResponsavelPicker value={responsavel} onChange={setResponsavel} onAuthError={onAuthError} />
           </div>
         )}
       </section>
@@ -412,6 +592,7 @@ const EVENTO: Record<EmprestimoEvento['tipo'], { label: string; icon: Parameters
   cancelamento: { label: 'Cancelado', icon: 'x' },
   nota: { label: 'Anotação', icon: 'note' },
   cobranca: { label: 'Cobrança enviada', icon: 'mail' },
+  responsavel: { label: 'Professor(a) responsável', icon: 'user' },
 };
 
 export function EmprestimoDetalhe({
@@ -422,10 +603,12 @@ export function EmprestimoDetalhe({
   onTermo,
   onCobrar,
   onNota,
+  onResponsavel,
   onAbrirItem,
   onClose,
 }: {
   emp: Emprestimo;
+  onResponsavel: () => void;
   onDevolver: () => void;
   onRenovar: () => void;
   onCancelar: () => void;
@@ -488,6 +671,31 @@ export function EmprestimoDetalhe({
           <Icon name="note" size={15} /> Anotação
         </button>
       </div>
+
+      {p.tipo === 'estudante' && (emp.responsavel || !emp.cancelado) && (
+        <div className={`resp-card${emp.responsavel ? '' : ' vazio'}`}>
+          {emp.responsavel ? (
+            <>
+              <Avatar nome={emp.responsavel.nome} tipo="professor" />
+              <span className="resp-card-txt">
+                <span className="resp-card-k">Professor(a) responsável</span>
+                <span className="resp-card-nome">{emp.responsavel.nome}</span>
+                <span className="resp-card-sub">{[emp.responsavel.setor, emp.responsavel.email].filter(Boolean).join(' · ')}</span>
+              </span>
+            </>
+          ) : (
+            <span className="resp-card-txt">
+              <span className="resp-card-k">Professor(a) responsável</span>
+              <span className="resp-card-sub">Nenhum vinculado (opcional)</span>
+            </span>
+          )}
+          {!emp.cancelado && (
+            <button type="button" className="btn-ghost small" onClick={onResponsavel}>
+              {emp.responsavel ? 'Trocar' : 'Vincular'}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="drawer-section-title">Itens</div>
       <div className="emp-itens-det">
@@ -870,6 +1078,12 @@ export function TermoPrint({ emp, org, usuario }: { emp: Emprestimo; org: string
               <th>E-mail</th><td>{p.email || '—'}</td>
               <th>Telefone</th><td>{p.telefone || '—'}</td>
             </tr>
+            {emp.responsavel && (
+              <tr>
+                <th>Prof. responsável</th>
+                <td colSpan={3}>{[emp.responsavel.nome, emp.responsavel.setor, emp.responsavel.email].filter(Boolean).join(' · ')}</td>
+              </tr>
+            )}
           </tbody>
         </table>
         <table className="print-table">
@@ -903,8 +1117,11 @@ export function TermoPrint({ emp, org, usuario }: { emp: Emprestimo; org: string
           imediatamente ao setor de TI qualquer defeito, dano, perda ou furto. Estou ciente de que o atraso, o dano
           por mau uso ou a perda serão comunicados à coordenação.
         </div>
-        <div className="termo-assin">
+        <div className={`termo-assin${emp.responsavel ? ' tres' : ''}`}>
           <div><span className="linha" />{p.nome}<br /><small>Responsável pelo empréstimo</small></div>
+          {emp.responsavel && (
+            <div><span className="linha" />{emp.responsavel.nome}<br /><small>Professor(a) responsável</small></div>
+          )}
           <div><span className="linha" />{usuario}<br /><small>Entregue por — {org}</small></div>
         </div>
         <div className="termo-devol">

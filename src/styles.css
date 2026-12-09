@@ -2472,7 +2472,7 @@ button, a.btn-link, .pill, .tab {
 .emp-banner.est-devolvido_ocorrencia { border-color: var(--amber-border); background: var(--amber-bg); color: var(--amber-soft); }
 .emp-banner-t { font-size: 15px; font-weight: 700; }
 .emp-banner-s { font-size: 12.5px; opacity: .9; margin-top: 2px; color: var(--text-2); }
-.pessoa-acoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.pessoa-acoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
 .btn-secondary.small { height: 34px; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .emp-itens-det { display: flex; flex-direction: column; gap: 8px; }
 .emp-item-det {
@@ -2542,6 +2542,7 @@ button, a.btn-link, .pill, .tab {
   .termo-prazo { margin: 10px 0; font-size: 12.5px; line-height: 1.6; }
   .termo-texto { font-size: 11.5px; line-height: 1.55; text-align: justify; margin: 8px 0 26px; }
   .termo-assin { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin: 34px 0 26px; font-size: 12px; text-align: center; }
+  .termo-assin.tres { grid-template-columns: 1fr 1fr 1fr; gap: 28px; }
   .termo-assin .linha { display: block; border-top: 1px solid #111; margin-bottom: 6px; }
   .termo-devol { border: 1px solid #888; padding: 10px 12px; font-size: 12px; }
   .termo-devol-linhas { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
@@ -2553,3 +2554,19 @@ button, a.btn-link, .pill, .tab {
   .emp-toolbar .search-wrap { flex: 1 1 100%; }
   .emp-toolbar .category-select { flex: 1 1 auto; }
 }
+
+/* professor(a) responsável */
+.resp-bloco { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 12px; border: 1px dashed var(--border-3); border-radius: 12px; background: var(--surface-2, transparent); }
+.resp-titulo { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.opcional { font-size: 11px; font-weight: 500; color: var(--text-3); background: var(--bg); border: 1px solid var(--border); padding: 1px 7px; border-radius: 999px; }
+.resp-manual-foot { display: flex; justify-content: flex-end; }
+.resp-manual-foot .btn-ghost { display: inline-flex; align-items: center; gap: 6px; height: 36px; }
+.resp-explica { margin: 0 0 12px; }
+.resp-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; }
+.resp-card.vazio { border-style: dashed; }
+.resp-card-txt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.resp-card-k { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); font-weight: 600; }
+.resp-card-nome { font-size: 14px; font-weight: 600; }
+.resp-card-sub { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resp-card .btn-ghost { flex: none; height: 34px; }
+.emp-resp { font-size: 12px; color: var(--text-3); }
