@@ -49,7 +49,7 @@ npm run seed    # carrega 25 itens, 4 empréstimos e 2 kits de exemplo — só n
 ```
 
 Recarregar os exemplos por cima de um banco com dados **apaga tudo** (itens, movimentações,
-levantamentos, empréstimos, kits e fotos) e só serve para máquina de teste. Por isso `--force` sozinho não
+levantamentos, empréstimos, kits, relação de bens e fotos) e só serve para máquina de teste. Por isso `--force` sozinho não
 faz nada além de explicar; é preciso `npm run seed -- --force --sim-apagar-tudo`, e mesmo assim o seed
 grava antes um backup completo (banco + fotos) em `data/backups/antes-do-seed-AAAAMMDD-HHmmss.db` e
 `…-fotos/` e diz onde ficou.
@@ -224,9 +224,9 @@ ser mudado depois em **Membros da equipe**. O perfil vale na hora, também em qu
 | Perfil | Pode |
 |---|---|
 | **Administrador** | Tudo: criar membros, mudar perfil, redefinir senha, desativar/reativar, Active Directory, nome do setor, regras de empréstimo (e liberar empréstimo para quem tem atraso, na regra "bloquear"), backup e toda a operação |
-| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, criar/editar/excluir kits de empréstimo, juntar cadastros duplicados de pessoas e backup manual |
+| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, criar/editar/excluir kits de empréstimo, juntar cadastros duplicados de pessoas, [importar a relação de bens](#conferir-com-a-relação-de-bens-suap-ou-planilha) e backup manual |
 | **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar (inclusive com kit), devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), criar ou mudar kits, cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
-| **Só consulta** | Ver estoque, empréstimos, relatórios e histórico, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
+| **Só consulta** | Ver estoque, empréstimos, relatórios, histórico e a conferência com a relação de bens, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
 
 Os botões que o perfil não usa somem ou ficam travados, com o motivo ("Seu perfil (Bolsista/estagiário)
 não pode fazer ações em lote."). Quem decide é o servidor: a mesma regra vale para qualquer acesso
@@ -301,14 +301,53 @@ sobrou nenhuma unidade aqui (em uso, defeito ou descarte), mesmo que ainda tenha
 
 Durante o levantamento, as entradas e saídas do dia a dia (+/−) continuam funcionando.
 
+### Conferir com a relação de bens (SUAP ou planilha)
+
+Para o inventário, a comissão cobra duas listas: o que está na carga do setor e **não foi achado**, e o
+que foi achado e **não está na carga**. O app faz essa conta em **Relatórios → Relação de bens**:
+
+1. **Exporte a relação** de bens sob responsabilidade do setor: no SUAP, a lista de bens (inventário)
+   do setor, em planilha **.xlsx** ou **.csv** (o .csv do SUAP costuma vir em Latin-1 e com `;` — o app
+   reconhece sozinho). Serve também uma planilha própria, com uma coluna para o tombo. `.xls` antigo e
+   `.ods`: abra e salve como `.xlsx`. Até 15 MB e 50.000 linhas.
+2. **Importar relação de bens** (técnico ou administrador): escolha o arquivo e confira as colunas. O app
+   sugere Tombo, Descrição, Local (sala) e Estado (conservação) pelos nomes do cabeçalho (Número, Nº
+   patrimônio, Tombo, Inventário…; Descrição, Material, Denominação…; Sala, Local, Ambiente, Setor…;
+   Estado de conservação, Situação…), mesmo com título antes do cabeçalho, e dá para trocar cada uma. Na
+   planilha com várias abas, escolha a aba. Antes de importar ele avisa quantas linhas ficam de fora (sem
+   tombo) e quais tombos se repetem (vale a 1ª linha).
+3. **Confira:** os números do painel também são filtros:
+   - **Não encontrados:** na relação, sem nenhum item do app com aquele tombo — é a lista para ir procurar
+     (com a sala e o que mais veio na linha do arquivo);
+   - **Encontrados:** o tombo está nos Patrimônios de algum item (toque para abrir o item);
+   - **Sobrando:** tombo cadastrado no app que não está na relação (bem de outro setor, tombo digitado
+     errado ou bem a incluir na carga);
+   - **Local diferente:** a sala da relação não bate com o local do item ("Bancada" e "SERTI · Bancada"
+     contam como o mesmo);
+   - **Emprestados agora:** encontrados que estão com alguém (com quem e o nº do empréstimo);
+   - com levantamento aberto, **Ainda não contados**: encontrados cujo item ainda não foi registrado no
+     levantamento (o emprestado fica fora dessa conta).
+   O tombo é comparado sem diferença de maiúsculas, acentos, espaços, ponto de milhar e zeros à esquerda
+   (`004521` = `4521`). A conferência acompanha o app: cadastrou o tombo num item, ele passa para
+   Encontrados.
+4. **Baixar conferência (.xlsx):** abas Resumo, Não encontrados, Sobrando, Local diferente e Encontrados.
+   Com relação importada, a planilha do levantamento ganha a aba **Conferência patrimonial** (guardada no
+   encerramento, como as outras).
+
+Importar de novo **substitui** a relação; das anteriores fica só o registro (arquivo, data e quem importou).
+Bolsista e só consulta veem a conferência e baixam a planilha. O texto que vem do arquivo é gravado na
+planilha como texto puro: um conteúdo começando com `=`, `+`, `-` ou `@` nunca vira fórmula.
+
 ## Planilha (.xlsx)
 
 - **Relatórios → Baixar planilha (.xlsx):** posição atual do estoque.
 - **Levantamento → Baixar planilha:** com o levantamento aberto, gera na hora; depois de
   encerrado, baixa a cópia guardada no encerramento.
+- **Relação de bens → Baixar conferência (.xlsx):** veja [Conferir com a relação de bens](#conferir-com-a-relação-de-bens-suap-ou-planilha).
 
 Abas: Resumo · Inventário · Defeito e descarte · Reposição · Registros do levantamento ·
-Antes × contado (as duas últimas só na planilha do levantamento).
+Antes × contado · Conferência patrimonial (as três últimas só na planilha do levantamento; a última,
+quando há relação de bens importada).
 
 **Listas suspensas da aba *Defeito e descarte*** (classificação, destino previsto, dados apagados):
 para ajustá-las à norma do órgão, copie `server/vocab.exemplo.json` para `data/vocab.json` e edite
@@ -510,6 +549,8 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
   fixa embaixo; tocar fora não fecha, e Esc, ✕, abrir outro item ou ler um código perguntam
   antes de descartar ("Descartar alterações em Nome, Observação?")
 - **Esc** fecha só o painel de cima (ex.: o Devolver aberto sobre o detalhe do empréstimo)
+- **Relação de bens:** importa a carga do SUAP ou uma planilha e mostra encontrados, não encontrados,
+  sobrando, local diferente e emprestados, com planilha da conferência
 - **Relatórios:** período 7/30 dias ou tudo, cards de entradas/saídas/em falta/itens,
   saídas por categoria, itens mais movimentados, lista de movimentações. Os números vêm calculados do
   servidor e a lista chega em partes (**Mostrar mais** busca as seguintes), então a tela continua leve
@@ -528,6 +569,7 @@ server/   API Express + SQLite
           permissoes.js (perfis de acesso: quem pode o quê),
           db.js (banco e migrações), model.js,
           levantamento.js, emprestimos.js, kits.js (kits de empréstimo), ad.js (Active Directory),
+          bens.js (relação de bens do SUAP/planilha e conferência patrimonial),
           export.js (planilha),
           normalize.js, vocab.js (+ vocab.exemplo.json), seed.js
 scripts/  windows/ (iniciar-estoque.cmd, config.exemplo.cmd, instalar-/desinstalar-tarefa.ps1)

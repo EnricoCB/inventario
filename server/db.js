@@ -256,6 +256,42 @@ db.exec(`
 // nome(s) do(s) kit(s) de onde o empréstimo saiu ("Notebook completo"); '' = montado item a item
 addColumn('emprestimos', 'kit_nome', "TEXT NOT NULL DEFAULT ''");
 
+// ---------- relação de bens (carga patrimonial do SUAP ou planilha) — aditivo e idempotente ----------
+// bens_importacoes: cada arquivo importado (o registro das anteriores fica como histórico). bens: só as
+// linhas da relação VIGENTE (a importação mais recente); importar de novo apaga as linhas antigas.
+// tombo_key = chaveConferencia(tombo) (normalize.js), a mesma chave dos tombos dos itens na conferência.
+// linha_original = a linha inteira do arquivo ({cabeçalho: valor}), para mostrar o que veio além do mapeado.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS bens_importacoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    arquivo TEXT NOT NULL,
+    origem TEXT NOT NULL DEFAULT 'planilha',
+    linhas INTEGER NOT NULL DEFAULT 0,
+    importado_por TEXT NOT NULL,
+    importado_em INTEGER NOT NULL,
+    formato TEXT NOT NULL DEFAULT '',
+    aba TEXT NOT NULL DEFAULT '',
+    cabecalhos TEXT NOT NULL DEFAULT '[]',
+    mapeamento TEXT NOT NULL DEFAULT '{}',
+    linhas_arquivo INTEGER NOT NULL DEFAULT 0,
+    ignoradas INTEGER NOT NULL DEFAULT 0,
+    repetidos TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE TABLE IF NOT EXISTS bens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    importacao_id INTEGER NOT NULL REFERENCES bens_importacoes(id) ON DELETE CASCADE,
+    tombo TEXT NOT NULL,
+    tombo_key TEXT NOT NULL,
+    descricao TEXT NOT NULL DEFAULT '',
+    local TEXT NOT NULL DEFAULT '',
+    estado TEXT NOT NULL DEFAULT '',
+    linha INTEGER NOT NULL DEFAULT 0,
+    linha_original TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE INDEX IF NOT EXISTS idx_bens_importacao ON bens(importacao_id);
+  CREATE INDEX IF NOT EXISTS idx_bens_tombo_key ON bens(tombo_key);
+`);
+
 // ---------- segurança (aditivo e idempotente) ----------
 // Sessões expiram (30 dias sem uso ou 180 desde o login): last_seen = último uso, tocado no máximo 1x
 // por hora. As sessões que já existiam ganham uma janela de uso a partir de agora; o limite de 180 dias

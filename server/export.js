@@ -4,6 +4,7 @@ import { db, orgName } from './db.js';
 import { stmts, MOVEMENT_SELECT } from './model.js';
 import { itemTotal, itemFisico, patrimonioWarnings } from './normalize.js';
 import { listar as listarEmprestimos } from './emprestimos.js';
+import { conferenciaParaPlanilha } from './bens.js';
 import {
   CONSERVACAO,
   CLASSIFICACAO,
@@ -118,7 +119,9 @@ export function collectPlanilha({ levId = null, emitidoPor = '', now = Date.now(
 
   // empréstimos: na posição atual, todos (histórico); no levantamento, só os que estão fora agora
   const emprestimos = listarEmprestimos().filter((e) => !lev || e.ativo);
-  return { orgName: orgName(), now, emitidoPor, lev, items, warns, notes, registros, antesContado, emprestimos };
+  // levantamento com relação de bens importada: a conferência do momento (fica no retrato do encerramento)
+  const conferencia = lev ? conferenciaParaPlanilha() : null;
+  return { orgName: orgName(), now, emitidoPor, lev, items, warns, notes, registros, antesContado, emprestimos, conferencia };
 }
 
 /** Retrato → JSON (os Map viram listas de pares), para guardar em lev_snapshots. */
@@ -156,7 +159,11 @@ const pageSetup = (titles = true) => ({
   ...(titles ? { printTitlesRow: '1:1' } : {}),
 });
 
-/** Aba de tabela: colunas [{ header, key, width, wrap?, date? }]. Obs.: width 9 é o padrão do exceljs e não é gravado. */
+/**
+ * Aba de tabela: colunas [{ header, key, width, wrap?, date?, text? }]. Obs.: width 9 é o padrão do exceljs e
+ * não é gravado. text: formato Texto (@) — o que veio de arquivo de fora (relação de bens) fica texto puro
+ * mesmo se alguém editar a célula ("=..." / "+..." / "-..." / "@..." nunca viram fórmula).
+ */
 function tableSheet(wb, name, columns, { state } = {}) {
   const ws = wb.addWorksheet(name, { pageSetup: pageSetup(), ...(state ? { state } : {}) });
   ws.columns = columns.map((c) => ({ header: c.header, key: c.key, width: c.width }));
@@ -178,6 +185,10 @@ function addRow(ws, values) {
   ws._cols.forEach((c, i) => {
     const cell = row.getCell(i + 1);
     if (c.date) cell.numFmt = DATE_FMT;
+    if (c.text) {
+      cell.numFmt = '@';
+      if (cell.value != null && typeof cell.value !== 'string') cell.value = String(cell.value);
+    }
     cell.alignment = { vertical: 'top', wrapText: !!c.wrap };
   });
   return row;
@@ -599,6 +610,246 @@ function sheetEmprestimos(wb, data) {
   return ws;
 }
 
+// ---------- conferência com a relação de bens (SUAP ou planilha) ----------
+// Tudo o que veio do arquivo importado (tombo, descrição, local, estado, outras colunas) vai em colunas
+// `text` (formato Texto): fica texto puro, nunca fórmula, mesmo começando com = + - @.
+
+const ORIGEM_LABEL = { suap: 'SUAP', planilha: 'Planilha' };
+const simNao = (v) => (v == null ? '' : v ? 'Sim' : 'Não');
+const comQuem = (e) => (e ? `${e.pessoa} (empréstimo #${e.emprestimoId})` : '');
+const obsApp = (x) => x.obs || '';
+const nInt = (n) => Number(n ?? 0);
+
+/** Aba com algumas linhas de informação no topo e a tabela (cabeçalho com filtro e congelado) embaixo. */
+function tabelaComTopo(wb, name, columns, topo) {
+  const hdr = topo.length + 1;
+  const ws = wb.addWorksheet(name, { pageSetup: { ...pageSetup(false), printTitlesRow: `${hdr}:${hdr}` } });
+  ws.columns = columns.map((c) => ({ key: c.key, width: c.width }));
+  topo.forEach((t, i) => {
+    const r = ws.getRow(i + 1);
+    if (!t) return;
+    r.getCell(1).value = t.text;
+    r.getCell(1).numFmt = '@';
+    r.getCell(1).font = t.font ?? { color: { argb: 'FF4B5563' } };
+  });
+  const head = ws.getRow(hdr);
+  columns.forEach((c, i) => {
+    const cell = head.getCell(i + 1);
+    cell.value = c.header;
+    cell.font = { bold: true };
+    cell.fill = FILL_HEADER;
+    cell.alignment = { vertical: 'middle', wrapText: true };
+    cell.border = { bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+  });
+  ws.views = [{ state: 'frozen', ySplit: hdr }];
+  ws.autoFilter = { from: { row: hdr, column: 1 }, to: { row: hdr, column: columns.length } };
+  ws._cols = columns;
+  return ws;
+}
+
+/** "relacao.csv (SUAP), importada em 09/12/2026 14:30 por Ana · 118 bens" */
+const relacaoTexto = (r) =>
+  `${r.arquivo} (${ORIGEM_LABEL[r.origem] ?? r.origem}), importada em ${fmtDateTime(r.importadoEm)} por ${r.importadoPor} · ${r.bens} bens`;
+
+const contagemTexto = (s) =>
+  `Encontrados: ${s.encontrados} · Não encontrados: ${s.naoEncontrados} · Sobrando: ${s.sobrando} · Local diferente: ${s.localDiferente} · Emprestados agora: ${s.emprestados}`;
+
+function confResumo(wb, conf, { orgName: org, now, emitidoPor }) {
+  const { relacao: r, resumo: s, levantamento: lev } = conf;
+  const ws = wb.addWorksheet('Resumo', { pageSetup: pageSetup(false) });
+  ws.columns = [{ width: 52 }, { width: 46 }];
+  const title = ws.addRow([`Conferência patrimonial — ${org}`]);
+  title.font = { bold: true, size: 14 };
+  ws.addRow([`Emitido em ${fmtDateTime(now)}${emitidoPor ? ` por ${emitidoPor}` : ''}`]).font = { color: { argb: 'FF4B5563' } };
+  ws.addRow([]);
+  const par = (k, v, { text = false, date = false } = {}) => {
+    const row = ws.addRow([k, v]);
+    row.getCell(1).font = { bold: true };
+    const c = row.getCell(2);
+    c.alignment = { horizontal: 'left', wrapText: true };
+    if (text) c.numFmt = '@';
+    if (date) c.numFmt = DATE_FMT;
+    return row;
+  };
+  par('Relação de bens (arquivo)', r.arquivo, { text: true });
+  par('Origem', ORIGEM_LABEL[r.origem] ?? r.origem);
+  par('Importada em', xlDate(r.importadoEm), { date: true });
+  par('Importada por', r.importadoPor, { text: true });
+  par('Linhas do arquivo', nInt(r.linhasArquivo));
+  par('Bens na relação', nInt(r.bens));
+  par('Linhas sem tombo (ignoradas)', nInt(r.ignoradas));
+  par('Tombos repetidos no arquivo (vale a 1ª linha)', nInt(r.repetidos?.total));
+  ws.addRow([]);
+  const head = ws.addRow(['Resultado', 'Quantidade']);
+  head.font = { bold: true };
+  head.eachCell((c) => {
+    c.fill = FILL_HEADER;
+    c.border = { bottom: { style: 'thin', color: { argb: 'FFBFBFBF' } } };
+  });
+  const linhas = [
+    ['Encontrados (tombo cadastrado em algum item do app)', s.encontrados],
+    ['Não encontrados (na relação, sem nenhum item com o tombo)', s.naoEncontrados, FILL_RED],
+    ['Sobrando (tombo no app que não está na relação)', s.sobrando, FILL_AMBER],
+    ['Local diferente (encontrados com local da relação ≠ local no app)', s.localDiferente, FILL_AMBER],
+    ['Emprestados agora (encontrados que estão fora)', s.emprestados],
+    ['Extraviados ou com defeito (anotado no patrimônio do item)', s.comProblema],
+  ];
+  for (const [k, v, f] of linhas) {
+    const row = ws.addRow([k, v]);
+    row.getCell(2).alignment = { horizontal: 'left' };
+    if (f && v > 0) row.getCell(2).fill = f;
+  }
+  if (lev) {
+    ws.addRow([]);
+    par('Levantamento em andamento', lev.titulo, { text: true });
+    par('Encontrados já contados no levantamento', lev.contados);
+    par('Encontrados ainda não contados', lev.naoContados);
+  }
+  ws.addRow([]);
+  ws.addRow(['Como foi feita a comparação']).font = { bold: true };
+  for (const t of [
+    'O tombo de cada bem da relação é comparado com o 1º campo de cada linha de Patrimônios dos itens do app.',
+    'Sem diferença de maiúsculas, acentos, espaços, ponto de milhar e zeros à esquerda (004521 = 4521).',
+    'Local diferente: nenhum dos dois locais contém o outro (ex.: "Bancada" e "SERTI · Bancada" contam como o mesmo).',
+  ]) {
+    const row = ws.addRow([t]);
+    ws.mergeCells(row.number, 1, row.number, 2);
+    row.getCell(1).alignment = { wrapText: true, vertical: 'top' };
+    row.height = 30;
+  }
+  return ws;
+}
+
+const COLS_CONF = {
+  tombo: { header: 'Tombo', key: 'tombo', width: 12, text: true },
+  descricao: { header: 'Descrição na relação', key: 'descricao', width: 40, wrap: true, text: true },
+  local: { header: 'Local na relação', key: 'local', width: 24, wrap: true, text: true },
+  estado: { header: 'Estado na relação', key: 'estado', width: 16, wrap: true, text: true },
+  item: { header: 'Item no app', key: 'item', width: 32, wrap: true, text: true },
+  localApp: { header: 'Local no app', key: 'localApp', width: 24, wrap: true, text: true },
+  localDif: { header: 'Local diferente', key: 'localDif', width: 10 },
+  obs: { header: 'Observação no app', key: 'obs', width: 26, wrap: true, text: true },
+  emprestado: { header: 'Emprestado agora', key: 'emprestado', width: 24, wrap: true, text: true },
+  contado: { header: 'Contado no levantamento', key: 'contado', width: 12 },
+  linha: { header: 'Linha do arquivo', key: 'linha', width: 9 },
+  outros: { header: 'Outras colunas da relação', key: 'outros', width: 44, wrap: true, text: true },
+  serie: { header: 'Nº de série', key: 'serie', width: 16, text: true },
+};
+
+function confTabela(wb, name, cols, rows, vazio) {
+  const ws = tableSheet(wb, name, cols.map((k) => COLS_CONF[k]));
+  for (const r of rows) addRow(ws, r);
+  if (!rows.length) emptyRow(ws, vazio);
+  return ws;
+}
+
+const valoresEncontrado = (e) => ({
+  tombo: e.tombo,
+  descricao: e.descricao,
+  local: e.local,
+  estado: e.estado,
+  item: e.item.nome + (e.tambemEm?.length ? ` (também em: ${e.tambemEm.join(', ')})` : ''),
+  localApp: e.item.local,
+  localDif: e.localDiferente ? 'Sim' : '',
+  obs: obsApp(e),
+  emprestado: comQuem(e.emprestado),
+  contado: simNao(e.contado),
+  linha: e.linha,
+  outros: e.outros,
+});
+
+/** Planilha "Baixar conferência": Resumo, Não encontrados, Sobrando, Local diferente, Encontrados. */
+export function conferenciaWorkbook(conf, opts) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Controle de Estoque TI';
+  wb.created = new Date(opts.now);
+  wb.modified = new Date(opts.now);
+  const comLev = !!conf.levantamento;
+  confResumo(wb, conf, opts);
+  confTabela(
+    wb,
+    'Não encontrados',
+    ['tombo', 'descricao', 'local', 'estado', 'linha', 'outros'],
+    conf.naoEncontrados.map((b) => ({ tombo: b.tombo, descricao: b.descricao, local: b.local, estado: b.estado, linha: b.linha, outros: b.outros })),
+    'Todos os bens da relação têm item no app.'
+  );
+  confTabela(
+    wb,
+    'Sobrando',
+    ['tombo', 'serie', 'item', 'localApp', 'obs', 'emprestado', ...(comLev ? ['contado'] : [])],
+    conf.sobrando.map((x) => ({
+      tombo: x.tombo, serie: x.serie, item: x.item.nome, localApp: x.item.local, obs: obsApp(x), emprestado: comQuem(x.emprestado), contado: simNao(x.contado),
+    })),
+    'Nenhum tombo do app fora da relação.'
+  );
+  confTabela(
+    wb,
+    'Local diferente',
+    ['tombo', 'descricao', 'item', 'local', 'localApp', 'linha'],
+    conf.encontrados.filter((e) => e.localDiferente).map(valoresEncontrado),
+    'Nenhum bem encontrado com local diferente.'
+  );
+  const ws = confTabela(
+    wb,
+    'Encontrados',
+    ['tombo', 'descricao', 'item', 'local', 'localApp', 'localDif', 'estado', 'obs', 'emprestado', ...(comLev ? ['contado'] : []), 'linha'],
+    conf.encontrados.map(valoresEncontrado),
+    'Nenhum bem da relação tem item no app.'
+  );
+  conf.encontrados.forEach((e, i) => {
+    const row = ws.getRow(i + 2);
+    if (e.localDiferente) row.getCell('localDif').fill = FILL_AMBER;
+    if (e.problema === 'perdido') row.getCell('obs').fill = FILL_RED;
+    else if (e.problema === 'defeito') row.getCell('obs').fill = FILL_AMBER;
+  });
+  return wb;
+}
+
+export async function conferenciaBuffer(conf, emitidoPor) {
+  const buf = await conferenciaWorkbook(conf, { orgName: orgName(), now: Date.now(), emitidoPor }).xlsx.writeBuffer();
+  return Buffer.from(buf);
+}
+
+/** Aba "Conferência patrimonial" da planilha do levantamento: tudo numa tabela, com a situação na 1ª coluna. */
+function sheetConferenciaPatrimonial(wb, data) {
+  const conf = data.conferencia;
+  const cols = [
+    { header: 'Situação', key: 'situacao', width: 15 },
+    COLS_CONF.tombo,
+    COLS_CONF.descricao,
+    COLS_CONF.local,
+    COLS_CONF.estado,
+    COLS_CONF.item,
+    COLS_CONF.localApp,
+    COLS_CONF.localDif,
+    COLS_CONF.contado,
+    COLS_CONF.emprestado,
+    COLS_CONF.obs,
+    COLS_CONF.linha,
+  ];
+  const ws = tabelaComTopo(wb, 'Conferência patrimonial', cols, [
+    { text: `Conferência com a relação de bens — ${data.lev?.titulo ?? ''}`, font: { bold: true, size: 12 } },
+    { text: `Relação: ${relacaoTexto(conf.relacao)}` },
+    { text: contagemTexto(conf.resumo) },
+  ]);
+  for (const b of conf.naoEncontrados) {
+    const row = addRow(ws, { situacao: 'Não encontrado', tombo: b.tombo, descricao: b.descricao, local: b.local, estado: b.estado, linha: b.linha });
+    row.getCell('situacao').fill = FILL_RED;
+  }
+  for (const e of conf.encontrados) {
+    const row = addRow(ws, { situacao: 'Encontrado', ...valoresEncontrado(e) });
+    if (e.localDiferente) row.getCell('localDif').fill = FILL_AMBER;
+  }
+  for (const x of conf.sobrando) {
+    const row = addRow(ws, {
+      situacao: 'Sobrando', tombo: x.tombo, item: x.item.nome, localApp: x.item.local, obs: obsApp(x),
+      emprestado: comQuem(x.emprestado), contado: simNao(x.contado),
+    });
+    row.getCell('situacao').fill = FILL_AMBER;
+  }
+  return ws;
+}
+
 /** Monta o workbook a partir do retrato de collectPlanilha. */
 export function buildWorkbook(data) {
   const wb = new ExcelJS.Workbook();
@@ -613,6 +864,7 @@ export function buildWorkbook(data) {
   if (data.lev) {
     sheetRegistros(wb, data);
     if (data.antesContado.length) sheetAntesContado(wb, data);
+    if (data.conferencia?.relacao) sheetConferenciaPatrimonial(wb, data);
   }
   sheetListas(wb);
   return wb;

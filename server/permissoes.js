@@ -12,7 +12,7 @@ export const PERFIS = {
   tecnico: {
     label: 'Técnico',
     descricao:
-      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), kits de empréstimo, juntar cadastros duplicados e backup manual.',
+      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), kits de empréstimo, juntar cadastros duplicados, importar a relação de bens e backup manual.',
   },
   bolsista: {
     label: 'Bolsista/estagiário',
@@ -22,7 +22,7 @@ export const PERFIS = {
   },
   consulta: {
     label: 'Só consulta',
-    descricao: 'Vê estoque, empréstimos e relatórios, baixa planilhas e imprime. Não altera nada.',
+    descricao: 'Vê estoque, empréstimos, relatórios e a conferência com a relação de bens, baixa planilhas e imprime. Não altera nada.',
   },
 };
 export const PERFIL_IDS = Object.keys(PERFIS);
@@ -64,6 +64,8 @@ export const PERMISSOES = {
   'kits.gerenciar': { perfis: TEC, frase: 'criar, editar ou excluir kits de empréstimo' },
   /** juntar dois cadastros da mesma pessoa (os empréstimos passam para um só) */
   'pessoas.juntar': { perfis: TEC, frase: 'juntar cadastros de pessoas' },
+  // patrimônio: importar a relação de bens (carga do SUAP ou planilha). Ver a conferência é livre.
+  'patrimonio.importar': { perfis: TEC, frase: 'importar a relação de bens' },
   // administração
   'backup.ver': { perfis: TEC, frase: 'ver a situação do backup' },
   'backup.fazer': { perfis: TEC, frase: 'fazer backup' },

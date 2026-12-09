@@ -33,10 +33,11 @@ import {
   defaultTitulo,
   LevError,
 } from './levantamento.js';
-import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
+import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME, conferenciaBuffer } from './export.js';
 import { registrarRotasEmprestimos } from './emprestimos.js';
 import { registrarRotasKits } from './kits.js';
 import { registrarRotasBackup } from './backup.js';
+import { registrarRotasBens } from './bens.js';
 import {
   PERFIL_IDS,
   PERFIL_PADRAO,
@@ -1215,6 +1216,10 @@ registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote, exige });
 // ---------- kits de empréstimo (atalhos do Novo empréstimo) ----------
 
 registrarRotasKits(api, { h, HttpError, exige });
+
+// ---------- relação de bens (SUAP ou planilha) e conferência patrimonial (Relatórios) ----------
+
+registrarRotasBens(api, { h, HttpError, exige, sendXlsx, conferenciaBuffer, downloadName });
 
 // ---------- backup (menu do usuário → Backup) ----------
 

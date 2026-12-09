@@ -25,6 +25,7 @@ export type Acao =
   | 'emprestimo.regras'
   | 'kits.gerenciar'
   | 'pessoas.juntar'
+  | 'patrimonio.importar'
   | 'backup.ver'
   | 'backup.fazer'
   | 'membros.gerenciar'
@@ -864,3 +865,134 @@ export const iniciais = (nome: string) =>
     .slice(0, 2)
     .join('')
     .toUpperCase() || '?';
+
+// ---------- relação de bens (SUAP ou planilha) e conferência patrimonial ----------
+
+export type OrigemRelacao = 'suap' | 'planilha';
+export type CampoRelacao = 'tombo' | 'descricao' | 'local' | 'estado';
+/** índice da coluna do arquivo para cada campo (null = não usar) */
+export type MapeamentoRelacao = Record<CampoRelacao, number | null>;
+
+/** números de uma coluna do arquivo (para avisar linhas sem tombo e tombos repetidos antes de importar) */
+export interface ColunaRelacao {
+  indice: number;
+  preenchidas: number;
+  /** linhas com cara de tombo (têm algum dígito) */
+  tombos: number;
+  /** linhas cujo tombo já apareceu antes no arquivo */
+  repetidas: number;
+  exemplosRepetidos: string[];
+}
+
+export interface ImportacaoResumo {
+  id: number;
+  arquivo: string;
+  origem: OrigemRelacao;
+  bens: number;
+  importadoPor: string;
+  importadoEm: number;
+}
+
+/** POST /patrimonio/relacao/previa — nada é gravado */
+export interface PreviaRelacao {
+  arquivo: string;
+  formato: 'xlsx' | 'csv';
+  codificacao: string | null;
+  separador: string | null;
+  abas: string[];
+  aba: string | null;
+  linhaCabecalho: number;
+  cabecalhos: string[];
+  mapeamento: MapeamentoRelacao;
+  origem: OrigemRelacao;
+  totalLinhas: number;
+  amostra: string[][];
+  colunas: ColunaRelacao[];
+  relacaoAtual: ImportacaoResumo | null;
+}
+
+export interface RelacaoBens {
+  id: number;
+  arquivo: string;
+  origem: OrigemRelacao;
+  formato: string;
+  aba: string;
+  bens: number;
+  linhasArquivo: number;
+  ignoradas: number;
+  repetidos: { total: number; linhas: number; lista: { tombo: string; linhas: number[] }[] };
+  /** nome da coluna usada em cada campo */
+  mapeamento: Record<CampoRelacao, string | null>;
+  importadoPor: string;
+  importadoEm: number;
+}
+
+export interface BemRelacao {
+  id: number;
+  tombo: string;
+  descricao: string;
+  local: string;
+  estado: string;
+  /** linha no arquivo */
+  linha: number;
+  /** as colunas não mapeadas ("Situação: Em uso · Valor: 899,00") */
+  outros: string;
+}
+
+export interface BemItemApp {
+  id: number;
+  nome: string;
+  local: string;
+  categoria: string;
+}
+
+export interface BemEmprestado {
+  emprestimoId: number;
+  pessoa: string;
+}
+
+export interface BemEncontrado extends BemRelacao {
+  item: BemItemApp;
+  tomboApp: string;
+  serie: string;
+  obs: string;
+  problema: 'perdido' | 'defeito' | null;
+  localDiferente: boolean;
+  emprestado: BemEmprestado | null;
+  /** com levantamento aberto: o item já foi registrado nele; null = nenhum levantamento aberto ou bem emprestado (fora da contagem) */
+  contado: boolean | null;
+  /** outros itens com o mesmo tombo (cadastro repetido) */
+  tambemEm: string[];
+}
+
+export interface BemSobrando {
+  tombo: string;
+  serie: string;
+  obs: string;
+  problema: 'perdido' | 'defeito' | null;
+  item: BemItemApp;
+  emprestado: BemEmprestado | null;
+  contado: boolean | null;
+}
+
+export interface ResumoConferencia {
+  bens: number;
+  encontrados: number;
+  naoEncontrados: number;
+  sobrando: number;
+  localDiferente: number;
+  emprestados: number;
+  comProblema: number;
+}
+
+/** GET /patrimonio/conferencia */
+export interface Conferencia {
+  relacao: RelacaoBens | null;
+  /** importações (a vigente primeiro), só os dados do arquivo */
+  importacoes: ImportacaoResumo[];
+  resumo: ResumoConferencia | null;
+  levantamento: { id: number; titulo: string; contados: number; naoContados: number } | null;
+  encontrados: BemEncontrado[];
+  naoEncontrados: BemRelacao[];
+  sobrando: BemSobrando[];
+}

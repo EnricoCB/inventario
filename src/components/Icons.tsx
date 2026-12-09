@@ -60,6 +60,14 @@ const PATHS = {
     </>
   ),
   download: <path d="M12 3v12M7 10l5 5 5-5M4 20h16" />,
+  upload: <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />,
+  /** planilha (relação de bens) */
+  sheet: (
+    <>
+      <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" />
+      <path d="M14 3v5h5M8.5 12h7M8.5 15.5h7M12 12v7" />
+    </>
+  ),
   printer: (
     <>
       <path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6a1 1 0 0 1-1 1h-2" />

@@ -4,6 +4,7 @@ import { kindLabel, moveSum, needsRepor, total } from '../types';
 import { api, cursorDe, downloads } from '../api';
 import { REDUNDANT_NOTES, fmtDateTime, fmtDelta, fmtNum, moveDelta, moveDetail } from '../format';
 import { SemPermissao, usePerm } from '../permissoes';
+import { RelacaoBensPainel } from './RelacaoBens';
 
 export type ShowFilter = 'falta' | 'defeito' | 'descarte';
 
@@ -27,6 +28,10 @@ interface Props {
   onShow: (f: ShowFilter) => void;
   /** erro ao carregar (401 → sessão expirada) */
   onError: (err: unknown) => void;
+  /** relação de bens: abrir o item de um tombo encontrado/sobrando */
+  onAbrirItem: (itemId: number) => void;
+  /** aviso rápido (toast) */
+  onAviso: (msg: string) => void;
 }
 
 const PERIODS = [
@@ -267,6 +272,7 @@ export function RelatoriosView(p: Props) {
   return (
     <div>
       <LevantamentosSection {...p} />
+      <RelacaoBensPainel versao={versao} onAbrirItem={p.onAbrirItem} onError={onError} onAviso={p.onAviso} />
 
       <div className="period-row">
         <div className="period-label">Período:</div>

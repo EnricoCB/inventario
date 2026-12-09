@@ -1,7 +1,7 @@
 // Carrega dados de demonstração (itens nas categorias novas, com defeito/descarte, locais e tombos).
 // Uso: npm run seed   — só executa se o banco estiver vazio; com dados, só avisa e não mexe em nada.
 //      npm run seed -- --force --sim-apagar-tudo
-//                      — APAGA itens, movimentações, levantamentos, empréstimos, kits e fotos e recarrega os
+//                      — APAGA itens, movimentações, levantamentos, empréstimos, kits, relação de bens e fotos e recarrega os
 //                        exemplos. Só para máquina de teste. Antes de apagar, grava um backup completo
 //                        (banco + fotos) em DATA_DIR/backups/antes-do-seed-AAAAMMDD-HHmmss*.
 //      --force sozinho não apaga: explica e sai com código 1.
@@ -19,7 +19,7 @@ const nEmp = db.prepare('SELECT COUNT(*) AS n FROM emprestimos').get().n;
 
 if (force && !simApagar) {
   console.error(
-    `ATENÇÃO: "--force" APAGA todos os itens, movimentações, levantamentos, empréstimos, kits e fotos deste banco ` +
+    `ATENÇÃO: "--force" APAGA todos os itens, movimentações, levantamentos, empréstimos, kits, relação de bens e fotos deste banco ` +
       `(${count} itens, ${nEmp} empréstimos) e põe os dados de demonstração no lugar. Use só em máquina de teste.\n` +
       'Nada foi alterado. Se é isso mesmo, rode: npm run seed -- --force --sim-apagar-tudo ' +
       '(um backup completo do banco e das fotos é gravado antes, em data/backups/).'
@@ -174,6 +174,8 @@ db.transaction(() => {
     db.prepare('DELETE FROM emprestimo_itens').run();
     db.prepare('DELETE FROM emprestimos').run();
     db.prepare('DELETE FROM kits').run();
+    db.prepare('DELETE FROM bens').run();
+    db.prepare('DELETE FROM bens_importacoes').run();
     db.prepare('DELETE FROM movements').run();
     db.prepare('DELETE FROM lev_snapshots').run();
     db.prepare('DELETE FROM levantamentos').run();

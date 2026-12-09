@@ -1743,7 +1743,7 @@ export default function App() {
             </>
           ) : (
             <>
-              <PageHeader title="Relatórios" sub="Movimentações, levantamentos e planilhas">
+              <PageHeader title="Relatórios" sub="Movimentações, levantamentos, relação de bens e planilhas">
                 <a
                   className="btn-secondary btn-link page-btn hdr-btn"
                   href={downloads.estoquePlanilha}
@@ -1779,6 +1779,12 @@ export default function App() {
                 onPrintFolha={() => doPrint('folha')}
                 onResumo={setResumoLev}
                 onShow={showFromReport}
+                onAbrirItem={(id) => {
+                  const it = items.find((x) => x.id === id);
+                  if (it) openDrawer(it);
+                  else toast('Este item não existe mais', 3000);
+                }}
+                onAviso={(msg) => toast(msg, 3600)}
               />
             </>
           )}

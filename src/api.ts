@@ -1,4 +1,4 @@
-import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, HistoricoPessoa, Item, Kit, Lev, LevAtual, Andamento, Member, ModoPendencia, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, PessoaParecida, RegrasEmprestimo, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, BackupStatus, Conferencia, Conservacao, Emprestimo, ImportacaoResumo, MapeamentoRelacao, OrigemRelacao, PreviaRelacao, RelacaoBens, ResumoConferencia, HistoricoPessoa, Item, Kit, Lev, LevAtual, Andamento, Member, ModoPendencia, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, PessoaParecida, RegrasEmprestimo, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -142,6 +142,33 @@ export interface MovFiltros {
   limit?: number;
 }
 
+/** Envia um arquivo cru no corpo (relação de bens); 413 → mensagem em português. */
+async function enviarArquivo<T>(path: string, arquivo: Blob): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: arquivo,
+  });
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* sem corpo */
+  }
+  if (!res.ok) {
+    const msg = body && 'error' in body ? String(body.error) : res.status === 413 ? 'Arquivo grande demais (máx. 15 MB).' : `Erro ${res.status}`;
+    throw new ApiError(res.status, msg, body);
+  }
+  return body as T;
+}
+
+/** POST /patrimonio/relacao: o arquivo de novo + o mapeamento confirmado */
+export interface ImportarRelacao {
+  mapeamento: MapeamentoRelacao;
+  origem: OrigemRelacao;
+  aba?: string | null;
+}
+
 /** cursor da próxima página: "ts:id" da última movimentação recebida */
 export const cursorDe = (m: Pick<Movement, 'ts' | 'id'>) => `${m.ts}:${m.id}`;
 
@@ -281,6 +308,18 @@ export const api = {
   /** locais já usados (itens e registros), para sugerir no campo Local */
   locais: () => request<string[]>('/locais'),
 
+  // relação de bens (SUAP ou planilha) e conferência patrimonial
+  /** passo 1: cabeçalhos, mapeamento sugerido e as primeiras linhas (não grava nada) */
+  previaRelacao: (arquivo: Blob, nome: string, aba?: string | null) =>
+    enviarArquivo<PreviaRelacao>(`/patrimonio/relacao/previa${qs({ arquivo: nome, aba })}`, arquivo),
+  /** passo 2: grava (substitui a relação vigente). Técnico e administrador. */
+  importarRelacao: (arquivo: Blob, nome: string, { mapeamento, origem, aba }: ImportarRelacao) =>
+    enviarArquivo<{ importacao: RelacaoBens; substituiu: ImportacaoResumo | null; conferencia: ResumoConferencia }>(
+      `/patrimonio/relacao${qs({ arquivo: nome, aba, origem, ...mapeamento })}`,
+      arquivo
+    ),
+  conferencia: () => request<Conferencia>('/patrimonio/conferencia'),
+
   // backup
   backupStatus: () => request<BackupStatus>('/backup/status'),
   /** faz o backup agora; 500 'backup_falhou' com { status } se der errado */
@@ -304,4 +343,5 @@ export const fotoUrl = (item: Pick<Item, 'id' | 'fotoTs'>, tam: 'grande' | 'mini
 export const downloads = {
   levPlanilha: (id: number) => `/api/levantamentos/${id}/planilha.xlsx`,
   estoquePlanilha: '/api/export/planilha.xlsx',
+  conferencia: '/api/patrimonio/conferencia.xlsx',
 };

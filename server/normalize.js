@@ -65,6 +65,19 @@ export function tomboKey(tombo) {
   return /\d/.test(k) ? k : '';
 }
 
+/**
+ * Chave da conferência com a relação de bens (SUAP/planilha): a de tomboKey e, além dela, sem o ponto de
+ * milhar ("123.456" → "123456") e, se só tiver dígitos, sem zeros à esquerda ("004521" → "4521": a
+ * planilha guarda o tombo como número e perde os zeros). '' = não é tombo (sem dígito).
+ */
+export function chaveConferencia(tombo) {
+  let k = tomboKey(tombo);
+  if (!k) return '';
+  if (/^\d{1,3}(\.\d{3})+$/.test(k)) k = k.replace(/\./g, '');
+  if (/^\d+$/.test(k)) k = k.replace(/^0+(?=\d)/, '');
+  return k;
+}
+
 // ---------- tombos nos empréstimos (MESMO algoritmo em src/types.ts) ----------
 
 /** Tombos de uma linha de empréstimo ("5110, 5111", com ; ou um por linha) → ['5110', '5111']. */
