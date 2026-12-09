@@ -220,6 +220,15 @@ const PATHS = {
       <path d="m7 21-3-3 3-3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4" />
     </>
   ),
+  /** kit de empréstimo (maleta: itens que saem juntos) */
+  kit: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 12.5h18M10.5 12.5v2h3v-2" />
+    </>
+  ),
+  edit: <path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17v3zM14.5 7.5l3 3" />,
+  trash: <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5" />,
   merge: (
     <>
       <circle cx="6" cy="5" r="2" />

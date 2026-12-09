@@ -23,6 +23,7 @@ export type Acao =
   | 'emprestimo.cancelar'
   | 'emprestimo.liberarPendencia'
   | 'emprestimo.regras'
+  | 'kits.gerenciar'
   | 'pessoas.juntar'
   | 'backup.ver'
   | 'backup.fazer'
@@ -735,6 +736,8 @@ export interface Emprestimo {
   /** professor(a) responsável (opcional, só quando quem leva é estudante) */
   responsavel: Responsavel | null;
   finalidade: string;
+  /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */
+  kitNome: string;
   saiuEm: number;
   prazo: number;
   criadoPor: string;
@@ -749,6 +752,35 @@ export interface Emprestimo {
   pendente: number;
   itens: EmprestimoLinha[];
   eventos?: EmprestimoEvento[];
+}
+
+/** Kit de empréstimo: itens que saem juntos (GET /kits). item = nome de agora (null: o item não existe mais). */
+export interface KitItem {
+  itemId: number;
+  qtd: number;
+  item: string | null;
+  unidade: string;
+}
+export interface Kit {
+  id: number;
+  nome: string;
+  descricao: string;
+  itens: KitItem[];
+  criadoPor: string;
+  criadoEm: number;
+  atualizadoPor: string;
+  atualizadoEm: number;
+  ativo: boolean;
+}
+/** limites do servidor (server/kits.js) */
+export const KIT_NOME_MAX = 60;
+export const KIT_DESCRICAO_MAX = 200;
+
+/** "1 Notebook Lenovo ThinkPad E14 · 1 Mouse USB · 1 Headset" (nome atual do item, se ainda existe) */
+export function resumoKit(k: Pick<Kit, 'itens'>, items?: Pick<Item, 'id' | 'name'>[]): string {
+  return k.itens
+    .map((x) => `${x.qtd} ${items?.find((i) => i.id === x.itemId)?.name ?? x.item ?? `item nº ${x.itemId} (não existe mais)`}`)
+    .join(' · ');
 }
 
 /** GET /movements/resumo — números de Relatórios no período (calculados no servidor). */

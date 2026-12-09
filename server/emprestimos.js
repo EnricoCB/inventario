@@ -6,6 +6,7 @@ import { stmts, itemRow, recordMovement, UNDO_MS } from './model.js';
 import { pode } from './permissoes.js';
 import { adConfig, adConfigurado, adPulado, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
 import { acharPatrimonio, anotarPatrimonio, chaveTombo, listaTombos, normalizeName, parsePatrimonios, rotuloPatrimonio } from './normalize.js';
+import { kitsDoEmprestimo } from './kits.js';
 
 export const TIPOS_PESSOA = ['estudante', 'professor', 'funcionario', 'outro'];
 const TIPO_LABEL = { estudante: 'Estudante', professor: 'Professor(a)', funcionario: 'Funcionário(a)', outro: 'Outro' };
@@ -48,6 +49,7 @@ const q = {
      WHERE ei.item_id = ? AND e.cancelado = 0 AND ei.qtd - ei.ok - ei.defeito - ei.perdido > 0 ORDER BY ei.id`
   ),
   setPatrimonios: db.prepare('UPDATE items SET patrimonios = ?, updated_at = ? WHERE id = ?'),
+  setKit: db.prepare('UPDATE emprestimos SET kit_nome = ? WHERE id = ?'),
   fechar: db.prepare('UPDATE emprestimos SET fechado_em = ? WHERE id = ?'),
   cancelar: db.prepare('UPDATE emprestimos SET cancelado = 1, fechado_em = ? WHERE id = ?'),
   responsavel: db.prepare(
@@ -167,6 +169,8 @@ function empRow(e, linhas, eventos) {
       ? { id: e.resp_id ?? null, nome: e.resp_nome, email: e.resp_email, setor: e.resp_setor, login: e.resp_login }
       : null,
     finalidade: e.finalidade,
+    /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */
+    kitNome: e.kit_nome ?? '',
     saiuEm: e.saiu_em,
     prazo: e.prazo,
     criadoPor: e.criado_por,
@@ -793,7 +797,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     h((req, res) => res.json(comQuemEsta(Number.parseInt(req.params.id, 10))))
   );
 
-  /** { pessoa, itens: [{itemId, qtd, tombos}], prazo (ms), finalidade } */
+  /** { pessoa, itens: [{itemId, qtd, tombos}], prazo (ms), finalidade, kits?: [id] (kits usados para montar a lista) } */
   api.post(
     '/emprestimos',
     exige('emprestimo.criar'),
@@ -885,9 +889,12 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
           });
           partes.push(`${qtd} ${it.unit} ${it.name}`);
         }
+        // veio de um kit: o nome fica no empréstimo (detalhe e termo) e o evento diz se faltou algo dele
+        const kit = kitsDoEmprestimo(b.kits, new Map([...pedido].map(([itemId, p]) => [itemId, p.qtd])));
+        if (kit.nome) q.setKit.run(kit.nome, empId);
         q.insEvento.run(
           empId, 'saida',
-          `${partes.join(' · ')} · prazo ${fmtData(prazo)}${resp ? ` · responsável: ${resp.nome}` : ''}`,
+          `${partes.join(' · ')} · prazo ${fmtData(prazo)}${resp ? ` · responsável: ${resp.nome}` : ''}${kit.detalhe ? ` · ${kit.detalhe}` : ''}`,
           req.user.name, now
         );
         if (pendencia) q.insEvento.run(empId, 'pendencia', pendencia, req.user.name, now);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { User } from '../types';
 import { LogoMark } from './Logo';
 import { Icon } from './Icons';
@@ -41,6 +41,8 @@ interface Props {
   onNovoEmprestimo: () => void;
   onAd: () => void;
   onRegras: () => void;
+  /** kits de empréstimo (no celular, o cabeçalho da tela Empréstimos some: o menu é o caminho) */
+  onKits: () => void;
   user: User;
   /** nome do setor (settings.orgName) */
   orgName: string;
@@ -70,8 +72,9 @@ export function Header(p: Props) {
   const [menuPos, setMenuPos] = useState<{ x: number; y: number; up: boolean } | null>(null);
   const [theme, setTheme] = useState<Theme>(readTheme);
 
-  // Esc fecha o menu do usuário (os outros overlays são fechados pelo App)
-  useEffect(() => {
+  // Esc fecha o menu do usuário (os outros overlays são fechados pelo App). useLayoutEffect: o ouvinte
+  // entra junto com o menu na tela (um Esc logo depois de abrir não escapa)
+  useLayoutEffect(() => {
     if (!menuPos) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenuPos(null);
@@ -229,6 +232,7 @@ export function Header(p: Props) {
                 ['Trocar minha senha', p.onTrocarSenha, 'key', true],
                 ['Nome do setor', p.onNomeSetor, 'tag', perm.pode('setor.renomear')],
                 ['Active Directory', p.onAd, 'settings', perm.pode('ad.configurar')],
+                ['Kits de empréstimo', p.onKits, 'kit', perm.pode('emprestimo.criar') || perm.pode('kits.gerenciar')],
                 ['Regras de empréstimo', p.onRegras, 'shield', perm.pode('emprestimo.regras')],
                 ['Backup', p.onBackup, 'server', perm.pode('backup.ver')],
               ] as const

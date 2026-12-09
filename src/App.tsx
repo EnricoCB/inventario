@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, cursorDe, downloads } from './api';
 import type { EstadoPayload, ItemPatch, LinhaDevolucao, LoteAcao, NovoEmprestimo } from './api';
-import type { Acao, BackupStatus, Emprestimo, Item, Lev, LevAtual, Movement, PerfilInfo, Pessoa, User } from './types';
+import type { Acao, BackupStatus, Emprestimo, Item, Kit, Lev, LevAtual, Movement, PerfilInfo, Pessoa, User } from './types';
 import {
   categoryOptions,
   chaveDoBem,
@@ -10,6 +10,7 @@ import {
   needsRepor,
   normalizeName,
   parsePatrimonios,
+  resumoKit,
   toDiscard,
   tomboWarnings,
   total,
@@ -24,6 +25,7 @@ import { ScanSheet } from './components/ScanSheet';
 import { EtiquetasPrint, EtiquetasSheet, type EtiquetasJob } from './components/Etiquetas';
 import { EmprestimosView } from './components/Emprestimos';
 import { PessoaSheet, RegrasEmprestimoSheet } from './components/Pessoas';
+import { KitsSheet } from './components/Kits';
 import {
   AdConfigSheet,
   DevolverSheet,
@@ -188,7 +190,15 @@ export default function App() {
     tombo?: string;
     pessoa?: Partial<Pessoa>;
     linhas?: { itemId: number; qtd: number }[];
+    /** kit (etiqueta KIT-n, QR ou "Emprestar" na tela de kits): já entra na lista */
+    kitId?: number;
   } | null>(null);
+  /** kits de empréstimo (atalhos do Novo empréstimo; vêm com a recarga leve) */
+  const [kits, setKits] = useState<Kit[]>([]);
+  /** tela de kits aberta; deNovo = por cima do Novo empréstimo (sem "Emprestar") */
+  const [kitsOpen, setKitsOpen] = useState<{ deNovo: boolean } | null>(null);
+  /** Etiquetas abertas pela tela de kits: começa na aba Kits com estes marcados */
+  const [etqKits, setEtqKits] = useState<number[] | undefined>(undefined);
   /** histórico da pessoa aberto (PessoaSheet) */
   const [pessoaAberta, setPessoaAberta] = useState<number | null>(null);
   /** sobe a cada mudança em empréstimo: o Novo empréstimo e o histórico da pessoa releem as pendências */
@@ -350,12 +360,13 @@ export default function App() {
     // não sobrescreve o estado otimista enquanto há ajustes em voo
     if (hasPending()) return;
     const e = epoch.current;
-    const [its, atual, emps] = await Promise.all([api.items(), api.levAtual(), api.emprestimos()]);
+    const [its, atual, emps, ks] = await Promise.all([api.items(), api.levAtual(), api.emprestimos(), api.kits()]);
     if (e !== epoch.current || hasPending()) return;
     freshest.current.clear();
     setItems(its);
     setLevAtual(atual);
     setEmprestimos(emps);
+    setKits(ks);
     setEmpLoaded(true);
     setLoaded(true);
   }, []);
@@ -1101,6 +1112,20 @@ export default function App() {
     },
     [permite]
   );
+  /** Novo empréstimo já com o kit (etiqueta KIT-n, QR ou "Emprestar" na tela de kits). Se já está aberto, fica como está. */
+  const emprestarKit = useCallback(
+    (kit: Kit) => {
+      if (!permite('emprestimo.criar')) return;
+      setKitsOpen(null);
+      setNovoEmp((cur) => cur ?? { kitId: kit.id });
+    },
+    [permite]
+  );
+  /** Mudança de kit feita aqui: atualiza a lista na hora (e uma recarga velha em voo não a desfaz). */
+  const kitSalvo = useCallback((k: Kit) => {
+    epoch.current += 1;
+    setKits((prev) => [...prev.filter((x) => x.id !== k.id), k].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+  }, []);
   const openIniciarLev = useCallback(() => {
     if (permite('levantamento.gerenciar')) setIniciarOpen(true);
   }, [permite]);
@@ -1130,8 +1155,20 @@ export default function App() {
   const abrirCodigoNoEstoque = useCallback(
     (raw: string) => {
       setScanOpen(false);
+      const r = resolverCodigo(raw, items, kits);
+      // etiqueta/QR de kit: o Novo empréstimo já com o kit (quem não empresta vê o que ele tem)
+      if (r?.kit) {
+        // a pistola digitou "KIT-3" na busca do Estoque: não fica filtrando a lista por isso
+        setSearch((s) => (s.trim() === raw.trim() ? '' : s));
+        if (permRef.current.pode('emprestimo.criar')) emprestarKit(r.kit);
+        else toast(`Kit ${r.kit.nome}: ${resumoKit(r.kit, items)}`, 5000);
+        return;
+      }
       setView('estoque');
-      const r = resolverCodigo(raw, items);
+      if (r?.inexistente === 'kit') {
+        toast(`${r.codigo}: este kit não existe mais (foi excluído?)`, 3600);
+        return;
+      }
       if (r?.inexistente === 'item') {
         toast('Este item não existe mais (foi apagado?)', 3600);
         return;
@@ -1166,7 +1203,7 @@ export default function App() {
         toast(hits.length ? `${hits.length} itens com o código ${raw}` : `Nenhum item com o código ${raw}`, 3600);
       }
     },
-    [items, openDrawer, toast, rememberLocation]
+    [items, kits, openDrawer, toast, rememberLocation, emprestarKit]
   );
 
   /**
@@ -1180,11 +1217,47 @@ export default function App() {
       setScanOpen(false);
       const texto = raw.trim();
       if (!texto) return false;
-      const r = resolverCodigo(texto, items);
+      const r = resolverCodigo(texto, items, kits);
       const verNoEstoque = r?.item || r?.local ? { label: 'Ver no estoque', run: () => abrirCodigoNoEstoque(texto) } : undefined;
       if (r?.inexistente) {
         vibrarLeitura(false);
-        toast(r.inexistente === 'item' ? 'Este item não existe mais (foi apagado?)' : `Local ${r.codigo.slice(6)} não encontrado nos itens`, 3600);
+        toast(
+          r.inexistente === 'item'
+            ? 'Este item não existe mais (foi apagado?)'
+            : r.inexistente === 'kit'
+              ? `${r.codigo}: este kit não existe mais (foi excluído?)`
+              : `Local ${r.codigo.slice(6)} não encontrado nos itens`,
+          3600
+        );
+        return true;
+      }
+      // etiqueta do kit: o empréstimo em aberto que saiu com ele (o kit voltou inteiro → "Tudo voltou em ordem")
+      if (r?.kit) {
+        const kit = r.kit;
+        const comKit = emprestimos.filter((e) => e.ativo && e.kitNome.split(' + ').some((n) => normalizeName(n) === normalizeName(kit.nome)));
+        if (comKit.length === 1) {
+          vibrarLeitura();
+          setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
+          if (!permRef.current.pode('emprestimo.devolver')) {
+            abrirEmprestimo(comKit[0].id);
+            return true;
+          }
+          setDevolverEmp(comKit[0]);
+          setDevolverIni(null);
+          return true;
+        }
+        vibrarLeitura(false);
+        if (comKit.length > 1) {
+          setEmpFiltro((f) => ({ texto: kit.nome, n: f.n + 1 }));
+          toast(`${comKit.length} empréstimos com o kit ${kit.nome} — escolha`, 4200);
+        } else {
+          setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
+          toast(
+            `Nenhum empréstimo em aberto com o kit ${kit.nome}`,
+            4200,
+            permRef.current.pode('emprestimo.criar') ? { label: 'Emprestar', run: () => emprestarKit(kit) } : undefined
+          );
+        }
         return true;
       }
       if (r?.local) {
@@ -1248,7 +1321,7 @@ export default function App() {
       toast(`Nenhum empréstimo em aberto com ${rotulo}`, 4200, verNoEstoque);
       return true;
     },
-    [items, emprestimos, toast, abrirCodigoNoEstoque, abrirEmprestimo]
+    [items, kits, emprestimos, toast, abrirCodigoNoEstoque, abrirEmprestimo, emprestarKit]
   );
 
   /** Código lido pelo leitor (foto, QR): na tela Empréstimos acha o empréstimo; nas outras, o item. */
@@ -1266,7 +1339,7 @@ export default function App() {
     if (deepLinkDone.current || userId == null || items.length === 0) return;
     deepLinkDone.current = true;
     const q = new URLSearchParams(window.location.search);
-    if (!q.has('item') && !q.has('local')) return;
+    if (!q.has('item') && !q.has('local') && !q.has('kit')) return;
     handleCode(window.location.href);
     window.history.replaceState(null, '', window.location.pathname);
   }, [userId, items, handleCode]);
@@ -1274,6 +1347,7 @@ export default function App() {
   const printEtiquetas = useCallback((job: EtiquetasJob) => {
     if (!podeFecharDrawer()) return;
     setEtqOpen(null);
+    setEtqKits(undefined);
     setEtqJob(job);
     setDrawerId(null);
     setTimeout(() => window.print(), 150);
@@ -1334,6 +1408,8 @@ export default function App() {
     setLevs([]);
     setPessoaAberta(null);
     setRegrasOpen(false);
+    setKits([]);
+    setKitsOpen(null);
   }, [podeFecharDrawer]);
 
   // ---- derivados ----
@@ -1453,7 +1529,8 @@ export default function App() {
   const estadoItem = estadoId != null ? items.find((i) => i.id === estadoId) : undefined;
   const andamentoOpen = levModal?.kind === 'andamento' && !!lev && lev.id === levModal.levId;
   const overlayOpen = andamentoOpen || levModal?.kind === 'encerrar' || !!resumoLev || !!userModal || iniciarOpen;
-  const sheetOpen = !!registrar || estadoId != null || overlayOpen || !!novoEmp || !!empOpen || !!devolverEmp || !!renovarEmp || !!respEmp || adOpen;
+  const sheetOpen =
+    !!registrar || estadoId != null || overlayOpen || !!novoEmp || !!empOpen || !!devolverEmp || !!renovarEmp || !!respEmp || adOpen || !!kitsOpen;
   // o Encerrar mostra o levantamento que foi aberto nele (o andamento só enquanto ele seguir aberto)
   const encerrarTarget = levModal?.kind === 'encerrar' ? levModal.lev : null;
   const encerrarAndamento = encerrarTarget && lev?.id === encerrarTarget.id ? levAtual.andamento : null;
@@ -1471,6 +1548,7 @@ export default function App() {
           onNovoEmprestimo={() => openNovoEmp()}
           onAd={() => setAdOpen(true)}
           onRegras={() => setRegrasOpen(true)}
+          onKits={() => setKitsOpen({ deNovo: false })}
           user={user}
           orgName={orgName}
           onMembros={() => setUserModal('membros')}
@@ -1548,7 +1626,7 @@ export default function App() {
                     onSearchEnter={(text) => {
                       // leitor USB ("pistola") digita o código e aperta Enter na busca: só "atira" se for
                       // código do app ou tombo/nº de série inteiro de exatamente um item (senão, é filtro)
-                      if (resolverCodigo(text, items)) abrirCodigoNoEstoque(text);
+                      if (resolverCodigo(text, items, kits)) abrirCodigoNoEstoque(text);
                     }}
                   />
                 </>
@@ -1620,6 +1698,9 @@ export default function App() {
                 sub="Equipamentos com estudantes, professores e funcionários"
                 className="ph-estoque"
               >
+                <button className="btn-secondary page-btn" onClick={() => setKitsOpen({ deNovo: false })} title="Kits de empréstimo (itens que saem juntos)">
+                  <Icon name="kit" /> <span>Kits</span>
+                </button>
                 {perm.pode('emprestimo.regras') && (
                   <button className="btn-secondary page-btn" onClick={() => setRegrasOpen(true)} title="Regras de empréstimo (quem tem atraso)">
                     <Icon name="shield" /> <span>Regras</span>
@@ -1752,10 +1833,14 @@ export default function App() {
             <NovoEmprestimoSheet
               items={items}
               emprestimos={emprestimos}
+              kits={kits}
               initialItemId={novoEmp.itemId}
               initialTombo={novoEmp.tombo}
               initialPessoa={novoEmp.pessoa}
               initialLinhas={novoEmp.linhas}
+              initialKitId={novoEmp.kitId}
+              onKits={() => setKitsOpen({ deNovo: true })}
+              onKitSalvo={kitSalvo}
               versao={empVer}
               onSubmit={criarEmprestimo}
               onAdConfig={() => setAdOpen(true)}
@@ -1763,6 +1848,31 @@ export default function App() {
               onVerEmprestimo={abrirEmprestimo}
               onVerPessoa={setPessoaAberta}
               onClose={() => setNovoEmp(null)}
+            />
+          )}
+        </Exit>
+        <Exit show={!!kitsOpen}>
+          {kitsOpen && (
+            <KitsSheet
+              kits={kits}
+              items={items}
+              onSalvo={(k, novo) => {
+                kitSalvo(k);
+                toast(novo ? `Kit "${k.nome}" criado` : `Kit "${k.nome}" salvo`, 3200);
+              }}
+              onExcluido={(k) => {
+                epoch.current += 1;
+                setKits((prev) => prev.filter((x) => x.id !== k.id));
+                toast(`Kit "${k.nome}" excluído · os empréstimos feitos com ele não mudam`, 4200);
+              }}
+              onEtiquetas={(ids) => {
+                setKitsOpen(null);
+                setEtqKits(ids);
+                setEtqOpen([]);
+              }}
+              onEmprestar={kitsOpen.deNovo ? undefined : emprestarKit}
+              onAuthError={handleApiError}
+              onClose={() => setKitsOpen(null)}
             />
           )}
         </Exit>
@@ -1889,8 +1999,13 @@ export default function App() {
             locais={[...new Set(items.map((i) => i.location.trim()).filter(Boolean))].sort((a, b) =>
               a.localeCompare(b, 'pt-BR', { numeric: true })
             )}
+            kits={kits}
+            kitsIniciais={etqKits}
             onPrint={printEtiquetas}
-            onClose={() => setEtqOpen(null)}
+            onClose={() => {
+              setEtqOpen(null);
+              setEtqKits(undefined);
+            }}
           />
         )}
         </Exit>

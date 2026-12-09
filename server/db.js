@@ -234,6 +234,28 @@ addColumn('emprestimos', 'resp_login', "TEXT NOT NULL DEFAULT ''");
 // de `tombos` ("5110, 5111"). Linhas antigas ficam '' — a linha toda devolvida não tem tombo fora.
 addColumn('emprestimo_itens', 'tombos_devolvidos', "TEXT NOT NULL DEFAULT ''");
 
+// ---------- kits de empréstimo (aditivo e idempotente) ----------
+// Conjuntos que saem juntos (notebook + carregador + mouse): itens = JSON [{itemId, qtd}]. Excluir só
+// desativa (ativo = 0): a etiqueta KIT-<id> já impressa diz "kit excluído" em vez de apontar para outro
+// kit, e o nome volta a ficar livre. O empréstimo guarda as próprias linhas e o NOME do kit
+// (emprestimos.kit_nome, retrato do momento): editar ou excluir o kit não muda empréstimo nenhum.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS kits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    descricao TEXT NOT NULL DEFAULT '',
+    itens TEXT NOT NULL DEFAULT '[]',
+    criado_por TEXT NOT NULL DEFAULT '',
+    criado_em INTEGER NOT NULL,
+    atualizado_por TEXT NOT NULL DEFAULT '',
+    atualizado_em INTEGER NOT NULL,
+    ativo INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS kits_nome_ativo ON kits(nome COLLATE NOCASE) WHERE ativo = 1;
+`);
+// nome(s) do(s) kit(s) de onde o empréstimo saiu ("Notebook completo"); '' = montado item a item
+addColumn('emprestimos', 'kit_nome', "TEXT NOT NULL DEFAULT ''");
+
 // ---------- segurança (aditivo e idempotente) ----------
 // Sessões expiram (30 dias sem uso ou 180 desde o login): last_seen = último uso, tocado no máximo 1x
 // por hora. As sessões que já existiam ganham uma janela de uso a partir de agora; o limite de 180 dias

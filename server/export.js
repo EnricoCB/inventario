@@ -561,6 +561,8 @@ function sheetEmprestimos(wb, data) {
     { header: 'Devolvido em', key: 'fechado', width: 16, date: true },
     { header: 'Finalidade', key: 'finalidade', width: 28, wrap: true },
     { header: 'Registrado por', key: 'por', width: 14 },
+    // no fim: as colunas que já existiam não mudam de lugar (fórmulas e conferências feitas na planilha)
+    { header: 'Kit', key: 'kit', width: 18, wrap: true },
   ]);
   for (const e of data.emprestimos) {
     for (const l of e.itens) {
@@ -574,6 +576,7 @@ function sheetEmprestimos(wb, data) {
         matricula: e.pessoa.matricula,
         email: e.pessoa.email,
         resp: e.responsavel?.nome ?? '',
+        kit: e.kitNome ?? '',
         item: l.item,
         qtd: l.qtd,
         tombos: l.tombos,

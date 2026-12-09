@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { Item } from '../types';
+import type { Item, Kit } from '../types';
+import { resumoKit } from '../types';
 import { api } from '../api';
-import { barrasSvg, codigoItem, codigoLocal, linkItem, linkLocal, qrSvg } from '../codigos';
+import { barrasSvg, codigoItem, codigoKit, codigoLocal, linkItem, linkKit, linkLocal, qrSvg } from '../codigos';
 import { Sheet } from './Sheet';
 
 export type TipoCodigo = 'qr' | 'barras' | 'ambos';
@@ -13,6 +14,8 @@ export interface EtiquetasJob {
   codigo: TipoCodigo;
   itens: Item[];
   locais: string[];
+  /** kits de empréstimo: KIT-nº (bipado no Novo empréstimo põe o kit inteiro) */
+  kits?: Kit[];
 }
 
 const isLocalhost = (u: string) => /\/\/(localhost|127\.|\[::1\])/.test(u);
@@ -20,12 +23,16 @@ const isLocalhost = (u: string) => /\/\/(localhost|127\.|\[::1\])/.test(u);
 /**
  * Configura e manda imprimir etiquetas com QR.
  * - itens: o QR abre o item no app (câmera comum do celular ou "Ler código");
- * - locais: o QR abre o app filtrado no local, e o próximo registro já vem com ele.
+ * - locais: o QR abre o app filtrado no local, e o próximo registro já vem com ele;
+ * - kits: o código KIT-nº, bipado no Novo empréstimo, põe o kit inteiro na lista (o QR abre o Novo
+ *   empréstimo já com o kit).
  */
 export function EtiquetasSheet({
   itens,
   todosItens,
   locais,
+  kits = [],
+  kitsIniciais,
   onPrint,
   onClose,
 }: {
@@ -33,10 +40,14 @@ export function EtiquetasSheet({
   itens: Item[];
   todosItens: Item[];
   locais: string[];
+  kits?: Kit[];
+  /** aberto pela tela de kits: começa na aba Kits com estes marcados */
+  kitsIniciais?: number[];
   onPrint: (job: EtiquetasJob) => void;
   onClose: () => void;
 }) {
-  const [tipo, setTipo] = useState<'itens' | 'locais'>(itens.length ? 'itens' : 'itens');
+  const [tipo, setTipo] = useState<'itens' | 'locais' | 'kits'>(kitsIniciais?.length ? 'kits' : 'itens');
+  const [kitsMarcados, setKitsMarcados] = useState<Set<number>>(() => new Set(kitsIniciais?.length ? kitsIniciais : kits.map((k) => k.id)));
   const [enderecos, setEnderecos] = useState<string[]>([]);
   const [base, setBase] = useState(window.location.origin);
   const [tamanho, setTamanho] = useState<'p' | 'g'>('p');
@@ -71,7 +82,8 @@ export function EtiquetasSheet({
   }, []);
 
   const opcoes = useMemo(() => [...new Set([window.location.origin, ...enderecos])], [enderecos]);
-  const n = tipo === 'itens' ? lista.length : marcados.size;
+  const kitsEscolhidos = kits.filter((k) => kitsMarcados.has(k.id));
+  const n = tipo === 'itens' ? lista.length : tipo === 'locais' ? marcados.size : kitsEscolhidos.length;
 
   return (
     <Sheet
@@ -94,6 +106,7 @@ export function EtiquetasSheet({
                 codigo,
                 itens: tipo === 'itens' ? lista : [],
                 locais: tipo === 'locais' ? locais.filter((l) => marcados.has(l)) : [],
+                kits: tipo === 'kits' ? kitsEscolhidos : [],
               })
             }
           >
@@ -102,13 +115,18 @@ export function EtiquetasSheet({
         </>
       }
     >
-      <div className="seg-big">
+      <div className={`seg-big${kits.length ? ' seg-3' : ''}`}>
         <button type="button" className={tipo === 'itens' ? 'active' : ''} onClick={() => setTipo('itens')}>
           Itens ({lista.length})
         </button>
         <button type="button" className={tipo === 'locais' ? 'active' : ''} onClick={() => setTipo('locais')}>
           Locais ({locais.length})
         </button>
+        {kits.length > 0 && (
+          <button type="button" className={tipo === 'kits' ? 'active' : ''} onClick={() => setTipo('kits')}>
+            Kits ({kits.length})
+          </button>
+        )}
       </div>
 
       {tipo === 'itens' ? (
@@ -116,6 +134,32 @@ export function EtiquetasSheet({
           {itens.length
             ? `${itens.length} ${itens.length === 1 ? 'item escolhido' : 'itens escolhidos'}.`
             : 'Todos os itens da lista atual (use a busca, os filtros ou "Selecionar" para escolher menos).'}
+        </div>
+      ) : tipo === 'kits' ? (
+        <div className="etq-locais">
+          <div className="etq-locais-head">
+            <button type="button" className="link-btn" onClick={() => setKitsMarcados(new Set(kits.map((k) => k.id)))}>Marcar todos</button>
+            <button type="button" className="link-btn" onClick={() => setKitsMarcados(new Set())}>Desmarcar</button>
+          </div>
+          {kits.map((k) => (
+            <label key={k.id} className="check-row">
+              <input
+                type="checkbox"
+                checked={kitsMarcados.has(k.id)}
+                onChange={(e) =>
+                  setKitsMarcados((prev) => {
+                    const next = new Set(prev);
+                    if (e.target.checked) next.add(k.id);
+                    else next.delete(k.id);
+                    return next;
+                  })
+                }
+              />
+              <span>
+                {k.nome} <span className="etq-kit-cod">{codigoKit(k.id)}</span>
+              </span>
+            </label>
+          ))}
         </div>
       ) : locais.length === 0 ? (
         <div className="field-hint">Nenhum local cadastrado nos itens ainda.</div>
@@ -162,9 +206,10 @@ export function EtiquetasSheet({
           {codigo === 'qr'
             ? 'O QR abre o app pela câmera comum do celular.'
             : codigo === 'barras'
-              ? 'Código de barras (Code 128) para leitor USB tipo "pistola" ou pelo botão Ler código. Itens: ITEM-nº; locais: LOCAL-NOME.'
+              ? 'Código de barras (Code 128) para leitor USB tipo "pistola" ou pelo botão Ler código. Itens: ITEM-nº; locais: LOCAL-NOME; kits: KIT-nº.'
               : 'QR para o celular e código de barras para o leitor USB, na mesma etiqueta.'}
           {codigo !== 'qr' && tipo === 'locais' && ' Nomes de local longos geram barras largas: prefira a etiqueta grande.'}
+          {tipo === 'kits' && ' A etiqueta do kit, bipada no Novo empréstimo, põe o kit inteiro na lista.'}
         </div>
       </div>
 
@@ -241,6 +286,21 @@ export function EtiquetasPrint({ job, org }: { job: EtiquetasJob; org: string })
             <div className="etq-foot">{org}</div>
           </>,
           true
+        )
+      )}
+      {(job.kits ?? []).map((k) =>
+        etq(
+          `k${k.id}`,
+          linkKit(job.base, k.id),
+          codigoKit(k.id),
+          <>
+            <div className="etq-kicker">Kit de empréstimo</div>
+            <div className="etq-name">{k.nome}</div>
+            <div className="etq-sub etq-kit-itens">{resumoKit(k)}</div>
+            <div className="etq-foot">
+              {org} · {codigoKit(k.id)}
+            </div>
+          </>
         )
       )}
     </div>

@@ -12,7 +12,7 @@ export const PERFIS = {
   tecnico: {
     label: 'Técnico',
     descricao:
-      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), juntar cadastros duplicados e backup manual.',
+      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), kits de empréstimo, juntar cadastros duplicados e backup manual.',
   },
   bolsista: {
     label: 'Bolsista/estagiário',
@@ -60,6 +60,8 @@ export const PERMISSOES = {
   /** regra "bloquear": emprestar para quem tem empréstimo atrasado (com motivo) */
   'emprestimo.liberarPendencia': { perfis: ADM, frase: 'liberar empréstimo para quem tem empréstimo atrasado' },
   'emprestimo.regras': { perfis: ADM, frase: 'mudar as regras de empréstimo' },
+  /** criar, editar e excluir kits (conjuntos que saem juntos); usar um kit ao emprestar é emprestimo.criar */
+  'kits.gerenciar': { perfis: TEC, frase: 'criar, editar ou excluir kits de empréstimo' },
   /** juntar dois cadastros da mesma pessoa (os empréstimos passam para um só) */
   'pessoas.juntar': { perfis: TEC, frase: 'juntar cadastros de pessoas' },
   // administração

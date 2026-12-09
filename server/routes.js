@@ -35,6 +35,7 @@ import {
 } from './levantamento.js';
 import { collectPlanilha, planilhaBuffer, downloadName, XLSX_MIME } from './export.js';
 import { registrarRotasEmprestimos } from './emprestimos.js';
+import { registrarRotasKits } from './kits.js';
 import { registrarRotasBackup } from './backup.js';
 import {
   PERFIL_IDS,
@@ -1210,6 +1211,10 @@ api.get(
 // ---------- empréstimos e Active Directory ----------
 
 registrarRotasEmprestimos(api, { h, HttpError, parseText, parseNote, exige });
+
+// ---------- kits de empréstimo (atalhos do Novo empréstimo) ----------
+
+registrarRotasKits(api, { h, HttpError, exige });
 
 // ---------- backup (menu do usuário → Backup) ----------
 

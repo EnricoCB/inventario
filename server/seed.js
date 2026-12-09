@@ -1,7 +1,7 @@
 // Carrega dados de demonstração (itens nas categorias novas, com defeito/descarte, locais e tombos).
 // Uso: npm run seed   — só executa se o banco estiver vazio; com dados, só avisa e não mexe em nada.
 //      npm run seed -- --force --sim-apagar-tudo
-//                      — APAGA itens, movimentações, levantamentos, empréstimos e fotos e recarrega os
+//                      — APAGA itens, movimentações, levantamentos, empréstimos, kits e fotos e recarrega os
 //                        exemplos. Só para máquina de teste. Antes de apagar, grava um backup completo
 //                        (banco + fotos) em DATA_DIR/backups/antes-do-seed-AAAAMMDD-HHmmss*.
 //      --force sozinho não apaga: explica e sai com código 1.
@@ -19,7 +19,7 @@ const nEmp = db.prepare('SELECT COUNT(*) AS n FROM emprestimos').get().n;
 
 if (force && !simApagar) {
   console.error(
-    `ATENÇÃO: "--force" APAGA todos os itens, movimentações, levantamentos, empréstimos e fotos deste banco ` +
+    `ATENÇÃO: "--force" APAGA todos os itens, movimentações, levantamentos, empréstimos, kits e fotos deste banco ` +
       `(${count} itens, ${nEmp} empréstimos) e põe os dados de demonstração no lugar. Use só em máquina de teste.\n` +
       'Nada foi alterado. Se é isso mesmo, rode: npm run seed -- --force --sim-apagar-tudo ' +
       '(um backup completo do banco e das fotos é gravado antes, em data/backups/).'
@@ -173,6 +173,7 @@ db.transaction(() => {
     db.prepare('DELETE FROM emprestimo_eventos').run();
     db.prepare('DELETE FROM emprestimo_itens').run();
     db.prepare('DELETE FROM emprestimos').run();
+    db.prepare('DELETE FROM kits').run();
     db.prepare('DELETE FROM movements').run();
     db.prepare('DELETE FROM lev_snapshots').run();
     db.prepare('DELETE FROM levantamentos').run();
@@ -267,7 +268,19 @@ db.transaction(() => {
   emprestar(lucas, [['Mouse USB', 1]], 1, 0, 'Trabalho da feira de ciências', null, fernanda);
   emprestar(fernanda, [['Adaptador HDMI → VGA', 1], ['Cabo HDMI', 1]], 2, 5, 'Projetor da sala 12');
   emprestar(pedro, [['Headset', 1]], 6, -2, 'Prova de inglês', 2);
+
+  // kits de empréstimo (atalhos do Novo empréstimo): os itens que costumam sair juntos
+  const insKit = db.prepare(
+    `INSERT INTO kits (nome, descricao, itens, criado_por, criado_em, atualizado_por, atualizado_em)
+     VALUES (?, ?, ?, 'Rafael', ?, 'Rafael', ?)`
+  );
+  const kit = (nome, descricao, linhas) => {
+    const itens = linhas.map(([n, qtd]) => ({ itemId: byName(n)?.id, qtd })).filter((x) => x.itemId);
+    if (itens.length) insKit.run(nome, descricao, JSON.stringify(itens), now - 20 * D, now - 20 * D);
+  };
+  kit('Notebook completo', 'Para aula ou prova fora do laboratório', [['Notebook Lenovo ThinkPad E14', 1], ['Mouse USB', 1], ['Headset', 1]]);
+  kit('Apresentação', 'Notebook no projetor da sala', [['Adaptador HDMI → VGA', 1], ['Cabo HDMI', 1]]);
 })();
 
-console.log(`Dados de demonstração carregados: ${ITEMS.length} itens e 4 empréstimos.`);
+console.log(`Dados de demonstração carregados: ${ITEMS.length} itens, 4 empréstimos e 2 kits.`);
 fecharBanco();

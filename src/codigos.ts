@@ -3,7 +3,7 @@
 // a câmera comum do celular já abre o app direto no item ou no local.
 import qrcode from 'qrcode-generator';
 import JsBarcode from 'jsbarcode';
-import type { Item, Patrimonio } from './types';
+import type { Item, Kit, Patrimonio } from './types';
 import { acharPatrimonio, parsePatrimonios, rotuloPatrimonio } from './types';
 
 type Fonte = { img: CanvasImageSource; w: number; h: number; close: () => void };
@@ -133,6 +133,8 @@ export function barrasSvg(texto: string): string {
 
 /** Texto do código de barras do item. */
 export const codigoItem = (id: number) => `ITEM-${id}`;
+/** Texto do código de barras do kit de empréstimo: bipado no Novo empréstimo, põe o kit inteiro na lista. */
+export const codigoKit = (id: number) => `KIT-${id}`;
 
 /** Texto do código de barras do local: Code 128 só tem ASCII (sem acento, "·" vira "-"). */
 export function codigoLocal(local: string): string {
@@ -150,21 +152,27 @@ export function codigoLocal(local: string): string {
 export const linkItem = (base: string, id: number) => `${base.replace(/\/+$/, '')}/?item=${id}`;
 export const linkLocal = (base: string, local: string) =>
   `${base.replace(/\/+$/, '')}/?local=${encodeURIComponent(local)}`;
+/** QR do kit: a câmera do celular abre o Novo empréstimo já com o kit */
+export const linkKit = (base: string, id: number) => `${base.replace(/\/+$/, '')}/?kit=${id}`;
 
 /**
  * Código do próprio app → o que abrir. Outros textos → null.
- * - link do QR: ?item=12 / ?local=Armário A
- * - código de barras: ITEM-12 / LOCAL-ARMARIO A (localCodigo: comparar com codigoLocal de cada local)
+ * - link do QR: ?item=12 / ?local=Armário A / ?kit=3
+ * - código de barras: ITEM-12 / KIT-3 / LOCAL-ARMARIO A (localCodigo: comparar com codigoLocal de cada local)
  */
-export function lerLinkDoApp(texto: string): { item?: number; local?: string; localCodigo?: string } | null {
+export function lerLinkDoApp(texto: string): { item?: number; kit?: number; local?: string; localCodigo?: string } | null {
   const t = texto.trim();
   const mi = /^ITEM-?(\d+)$/i.exec(t);
   if (mi) return { item: Number(mi[1]) };
+  const mk = /^KIT-?(\d+)$/i.exec(t);
+  if (mk) return { kit: Number(mk[1]) };
   if (/^LOCAL-/i.test(t)) return { localCodigo: t.toUpperCase() };
   try {
     const u = new URL(texto);
     const item = Number.parseInt(u.searchParams.get('item') ?? '', 10);
     if (item > 0) return { item };
+    const kit = Number.parseInt(u.searchParams.get('kit') ?? '', 10);
+    if (kit > 0) return { kit };
     const local = u.searchParams.get('local');
     if (local) return { local };
   } catch {
@@ -183,8 +191,10 @@ export interface CodigoLido {
   patrimonio?: Patrimonio;
   /** local: QR do app (?local=) ou etiqueta LOCAL-… */
   local?: string;
-  /** era um código do app, mas o item ou o local não existe (mais) */
-  inexistente?: 'item' | 'local';
+  /** kit de empréstimo: etiqueta KIT-n ou QR do app (?kit=) */
+  kit?: Kit;
+  /** era um código do app, mas o item, o local ou o kit não existe (mais) */
+  inexistente?: 'item' | 'local' | 'kit';
   /** o texto lido (para as mensagens) */
   codigo: string;
 }
@@ -192,17 +202,22 @@ export interface CodigoLido {
 /**
  * Código lido (leitor USB "pistola", foto, QR, digitado) → o que ele é no app:
  *  - ITEM-12 ou o link do QR (?item=12): o item;
+ *  - KIT-3 ou o link do QR (?kit=3): o kit (entre os `kits` em uso; excluído → inexistente 'kit');
  *  - LOCAL-ARMARIO A (comparado com codigoLocal de cada local dos itens) ou ?local=Armário A: o local;
  *  - tombo ou nº de série INTEIRO de uma linha de patrimônio ("4522", "SN 8H2L1", "8H2L1"): o item, com o tombo.
  * null: nem código do app nem tombo exato de um só item (a tela cai na busca por texto).
  */
-export function resolverCodigo(texto: string, items: Item[]): CodigoLido | null {
+export function resolverCodigo(texto: string, items: Item[], kits: Kit[] = []): CodigoLido | null {
   const codigo = texto.trim();
   if (!codigo) return null;
   const link = lerLinkDoApp(codigo);
   if (link?.item) {
     const item = items.find((i) => i.id === link.item);
     return item ? { item, codigo } : { inexistente: 'item', codigo };
+  }
+  if (link?.kit) {
+    const kit = kits.find((k) => k.id === link.kit);
+    return kit ? { kit, codigo } : { inexistente: 'kit', codigo: codigoKit(link.kit) };
   }
   if (link?.localCodigo) {
     // código de barras do local (sem acentos): acha o local de verdade pelo mesmo cálculo

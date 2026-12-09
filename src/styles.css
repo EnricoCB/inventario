@@ -3180,3 +3180,98 @@ button, a.btn-link, .pill, .tab {
 .sheet-body > .pes-stats:first-child { margin-top: 0; }
 .pend-bloco { display: flex; flex-direction: column; gap: 10px; scroll-margin: 16px; }
 .pend-bloco:empty { display: none; }
+
+/* kits de empréstimo: atalhos no Novo empréstimo */
+.kit-atalhos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.kit-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; max-width: 100%;
+  border: 1px solid var(--border-2); border-radius: 6px; background: var(--surface); color: var(--text);
+  font-size: 13px; text-align: left;
+}
+.kit-chip:hover { border-color: var(--accent); background: var(--accent-bg); }
+.kit-chip > .icon { flex: none; color: var(--accent-soft); }
+.kit-chip-nome { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-chip-n { color: var(--text-2); white-space: nowrap; }
+.kit-chip.usado { border-color: var(--accent); background: var(--accent-bg); }
+.kit-chip.usado .kit-chip-nome { color: var(--accent-soft); }
+.kit-gerenciar { min-height: 36px; padding: 0 6px; font-size: 13px; }
+@media (max-width: 699px) { .kit-chip { min-height: 40px; } }
+.bip-msg-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bip-msg-linha { font-size: 12.5px; color: var(--text-soft); }
+.bip-msg-linha::before { content: '· '; }
+.kit-salvar-link { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.kit-salvar { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px dashed var(--accent-border); border-radius: 7px; background: var(--accent-bg); }
+.kit-salvar .field-label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0; }
+.kit-salvar-row { display: flex; align-items: center; gap: 8px; }
+.kit-salvar-row .field-input { flex: 1; min-width: 0; }
+.kit-salvar-row .btn-secondary { flex: none; height: 40px; }
+.field-hint.err { color: var(--red-soft); font-weight: 600; }
+@media (max-width: 699px) {
+  .kit-salvar-row { flex-wrap: wrap; }
+  .kit-salvar-row .field-input { flex: 1 1 100%; }
+  .kit-salvar-row .btn-secondary { flex: 1; height: 44px; }
+}
+/* detalhe do empréstimo */
+.emp-kit {
+  display: flex; align-items: center; gap: 6px; margin: -2px 0 8px; font-size: 13px; color: var(--text-2);
+}
+.emp-kit .icon { color: var(--accent-soft); flex: none; }
+.emp-kit b { color: var(--text); font-weight: 600; }
+
+/* kits de empréstimo: tela de kits */
+.kits-topo { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--text-2); }
+.kits-topo .link-btn { display: inline-flex; align-items: center; gap: 6px; }
+.kits-lista { border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.kit-card { display: flex; gap: 12px; padding: 14px; border-bottom: 1px solid var(--row-border); animation: rowIn .2s ease; }
+.kit-card:last-child { border-bottom: none; }
+.kit-card-ico {
+  flex: none; width: 38px; height: 38px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-bg); color: var(--accent-soft);
+}
+.kit-card-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.kit-card-nome { font-size: 15px; font-weight: 650; }
+.kit-card-desc { font-size: 13px; color: var(--text-2); }
+.kit-card-itens { font-size: 13px; color: var(--text-soft); line-height: 1.45; }
+.kit-card-falta { display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--amber-soft); }
+.kit-card-falta .icon { flex: none; }
+.kit-card-meta { font-size: 12px; color: var(--text-3); }
+.kit-card-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.kit-card-acoes .btn-ghost, .kit-card-acoes .btn-secondary { display: inline-flex; align-items: center; gap: 5px; height: 32px; }
+.btn-ghost.danger { color: var(--red-soft); }
+.btn-ghost.danger:hover { border-color: var(--red-border); background: var(--red-bg); }
+.kit-confirma {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid var(--red-border); border-radius: 6px; background: var(--red-bg); font-size: 13px; color: var(--text);
+}
+.kit-confirma-btns { display: flex; gap: 6px; }
+.kit-confirma .btn-save.small, .kit-confirma .btn-secondary.small { height: 32px; }
+.kits-vazio { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 16px; text-align: center; color: var(--text-2); border: 1px dashed var(--border-3); border-radius: 8px; }
+.kits-vazio .icon { color: var(--accent-soft); }
+.kits-vazio-t { font-size: 15px; font-weight: 650; color: var(--text); }
+.kits-vazio-s { font-size: 13px; max-width: 420px; line-height: 1.5; }
+.kit-form { display: flex; flex-direction: column; gap: 14px; }
+.kit-form .field-label { display: flex; align-items: center; gap: 8px; }
+.kit-form-itens { display: flex; flex-direction: column; gap: 8px; }
+.kit-form-itens > .field-label { margin-bottom: 0; }
+.kit-linha .emp-linha-sub { margin-bottom: 0; }
+.emp-linha-sub.warn { color: var(--amber-soft); }
+.item-sug-disp.zero { color: var(--amber-soft); }
+@media (max-width: 699px) {
+  .kit-card { padding: 12px; }
+  .kit-card-ico { display: none; }
+  .kit-card-acoes .btn-ghost, .kit-card-acoes .btn-secondary { height: 40px; flex: 1 1 auto; justify-content: center; }
+  .kit-confirma-btns { width: 100%; }
+  .kit-confirma-btns > * { flex: 1; height: 40px !important; }
+}
+.etq-kit-cod { font-family: var(--mono); font-size: 12px; color: var(--text-3); margin-left: 6px; }
+@media print {
+  .termo-kit { margin: 4px 0 8px; font-size: 12.5px; }
+  .etq-kit-itens { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
+.btn-save.com-icone { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+/* celular: dois atalhos por linha (a contagem de itens fica no title e na tela de kits) */
+@media (max-width: 699px) { .kit-chip-n { display: none; } }
+.item-sug.kit .icon { color: var(--accent-soft); }
+.item-sug.kit .item-sug-nome { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; min-width: 0; }
+.item-sug-kit { font-size: 12px; font-weight: 400; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-sug.kit .item-sug-disp { color: var(--text-2); }

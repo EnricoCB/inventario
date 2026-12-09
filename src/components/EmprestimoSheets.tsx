@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AdConfig, Emprestimo, EmprestimoEvento, EmprestimoLinha, HistoricoPessoa, Item, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
+import type { AdConfig, Emprestimo, EmprestimoEvento, EmprestimoLinha, HistoricoPessoa, Item, Kit, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
 import {
   ESTADO_EMPRESTIMO,
   TIPO_PESSOA,
@@ -10,12 +10,14 @@ import {
   listaTombos,
   normalizeName,
   parsePatrimonios,
+  KIT_NOME_MAX,
   prazoTexto,
   problemaPatrimonio,
+  resumoKit,
   tipoPessoaLabel,
 } from '../types';
 import { api, ApiError, type LinhaDevolucao, type NovoEmprestimo } from '../api';
-import { resolverCodigo, vibrarLeitura } from '../codigos';
+import { lerLinkDoApp, resolverCodigo, vibrarLeitura } from '../codigos';
 import { Sheet } from './Sheet';
 import { ScanSheet } from './ScanSheet';
 import { Exit } from './Motion';
@@ -263,15 +265,23 @@ export function ResponsavelSheet({
 
 // ------------------------------------------------------------------ leitura de código (pistola / foto)
 
-/** Aviso da última leitura (fica embaixo do campo): ok = verde, senão âmbar. n muda a cada leitura. */
-type Bip = { ok: boolean; t: string; n: number };
+/**
+ * Aviso da última leitura (fica embaixo do campo): ok = verde, senão âmbar. n muda a cada leitura.
+ * linhas: detalhes (ex.: o que do kit ficou de fora).
+ */
+type Bip = { ok: boolean; t: string; n: number; linhas?: string[] };
 
 function BipMsg({ bip }: { bip: Bip | null }) {
   if (!bip) return null;
   return (
     <div key={bip.n} className={`bip-msg ${bip.ok ? 'ok' : 'warn'}`} role="status">
       <Icon name={bip.ok ? 'check' : 'alert'} size={15} />
-      <span>{bip.t}</span>
+      <span className="bip-msg-txt">
+        <span>{bip.t}</span>
+        {bip.linhas?.map((l) => (
+          <span key={l} className="bip-msg-linha">{l}</span>
+        ))}
+      </span>
     </div>
   );
 }
@@ -322,21 +332,33 @@ export function juntarLinhas(linhas: Linha[]): { itemId: number; qtd: number; to
 export function NovoEmprestimoSheet({
   items,
   emprestimos,
+  kits,
   initialItemId,
   initialTombo,
   initialPessoa,
   initialLinhas,
+  initialKitId,
   versao,
   onSubmit,
   onAdConfig,
   onAuthError,
   onVerEmprestimo,
   onVerPessoa,
+  onKits,
+  onKitSalvo,
   onClose,
 }: {
   items: Item[];
   /** empréstimos (para saber quais tombos já estão fora, e com quem) */
   emprestimos: Emprestimo[];
+  /** kits de empréstimo: atalhos que põem vários itens na lista de uma vez */
+  kits: Kit[];
+  /** aberto pela etiqueta/QR de um kit (ou "Emprestar" na tela de kits): o kit já entra na lista */
+  initialKitId?: number;
+  /** "Gerenciar" kits (abre a tela de kits por cima) */
+  onKits: () => void;
+  /** "Salvar como kit" criou um kit */
+  onKitSalvo: (kit: Kit) => void;
   initialItemId?: number;
   /** o item foi aberto lendo este tombo: ele já vem marcado (se não estiver emprestado) */
   initialTombo?: string;
@@ -354,7 +376,9 @@ export function NovoEmprestimoSheet({
   onVerPessoa: (id: number) => void;
   onClose: () => void;
 }) {
-  const podeAd = usePerm().pode('ad.configurar');
+  const perm = usePerm();
+  const podeAd = perm.pode('ad.configurar');
+  const podeKit = perm.pode('kits.gerenciar');
   const [pessoa, setPessoaState] = useState<Partial<Pessoa> | null>(initialPessoa ?? null);
   /** histórico de quem vai levar (pendências, último empréstimo, regra) */
   const [hist, setHist] = useState<HistoricoPessoa | null>(null);
@@ -391,9 +415,15 @@ export function NovoEmprestimoSheet({
   const linhasRef = useRef(linhas);
   linhasRef.current = linhas;
   const [bip, setBip] = useState<Bip | null>(null);
-  /** linha que acabou de receber uma leitura (pisca) */
-  const [destaque, setDestaque] = useState<{ itemId: number; n: number } | null>(null);
+  /** linhas que acabaram de receber uma leitura ou um kit (piscam) */
+  const [destaque, setDestaque] = useState<{ ids: number[]; n: number } | null>(null);
   const [scan, setScan] = useState(false);
+  /** kits tocados/bipados (o nome vai para o empréstimo; o servidor ignora o kit cujos itens saíram todos da lista) */
+  const [kitsUsados, setKitsUsados] = useState<number[]>([]);
+  /** "Salvar como kit": nome digitado (null = fechado) */
+  const [nomeKit, setNomeKit] = useState<string | null>(null);
+  const [erroKit, setErroKit] = useState('');
+  const [busyKit, setBusyKit] = useState(false);
 
   useEffect(() => {
     buscaRef.current?.focus();
@@ -499,6 +529,12 @@ export function NovoEmprestimoSheet({
       .filter((i) => normalizeName(`${i.name} ${i.patrimonios} ${i.category}`).includes(k))
       .slice(0, 6);
   }, [itemBusca, items, linhas]);
+  /** kits cujo nome tem o texto digitado ("apresent…"): tocar põe o kit inteiro */
+  const sugestoesKits = useMemo(() => {
+    const k = normalizeName(itemBusca);
+    if (k.length < 2) return [];
+    return kits.filter((x) => normalizeName(x.nome).includes(k)).slice(0, 3);
+  }, [itemBusca, kits]);
   /** o texto digitado é um tombo / nº de série exato: a sugestão marca aquele tombo */
   const sugestaoTombo = useMemo(() => {
     const r = itemBusca.trim().length >= 3 ? resolverCodigo(itemBusca, items) : null;
@@ -539,11 +575,66 @@ export function NovoEmprestimoSheet({
     linhasRef.current = novas;
     setLinhas(novas);
   };
-  const avisar = (ok: boolean, t: string, itemId?: number) => {
+  const avisar = (ok: boolean, t: string, itemId?: number | number[], detalhes?: string[]) => {
     vibrarLeitura(ok);
-    setBip((b) => ({ ok, t, n: (b?.n ?? 0) + 1 }));
-    if (itemId != null) setDestaque((d) => ({ itemId, n: (d?.n ?? 0) + 1 }));
+    setBip((b) => ({ ok, t, n: (b?.n ?? 0) + 1, linhas: detalhes }));
+    const ids = itemId == null ? [] : Array.isArray(itemId) ? itemId : [itemId];
+    if (ids.length) setDestaque((d) => ({ ids, n: (d?.n ?? 0) + 1 }));
   };
+
+  /**
+   * Kit (atalho, etiqueta KIT-n ou QR): põe todos os itens na lista, somando aos que já estão. O que não
+   * tem unidade em uso suficiente entra só com o que há (ou fica de fora) e é avisado, sem travar o resto.
+   */
+  const adicionarKit = (kit: Kit) => {
+    let atuais = linhasRef.current;
+    const ids: number[] = [];
+    const fora: string[] = [];
+    for (const x of kit.itens) {
+      const it = itemOf(x.itemId);
+      if (!it) {
+        fora.push(`${x.item ?? `Item nº ${x.itemId}`}: não existe mais — tirado do kit`);
+        continue;
+      }
+      const idx = atuais.findIndex((l) => l.itemId === it.id);
+      const cur = idx >= 0 ? toCount(atuais[idx].qtd) : 0;
+      const n = Math.min(x.qtd, Math.max(0, it.qty - cur));
+      if (n < x.qtd) {
+        fora.push(
+          n === 0
+            ? `${it.name}: só ${it.qty} em uso${cur ? ' (já na lista)' : ''} — tirado do kit`
+            : `${it.name}: só ${it.qty} em uso — ${n} de ${x.qtd} na lista`
+        );
+      }
+      if (n === 0) continue;
+      ids.push(it.id);
+      atuais =
+        idx >= 0
+          ? atuais.map((l, j) => (j === idx ? { ...l, qtd: String(cur + n) } : l))
+          : [...atuais, { itemId: it.id, qtd: String(n), tombos: [], tombosLivre: '' }];
+    }
+    trocarLinhas(atuais);
+    if (ids.length) setKitsUsados((u) => (u.includes(kit.id) ? u : [...u, kit.id]));
+    const total = kit.itens.length;
+    const titulo = !ids.length
+      ? `Kit ${kit.nome}: nada disponível agora`
+      : fora.length
+        ? `Kit ${kit.nome}: ${ids.length} de ${total} ${total === 1 ? 'item' : 'itens'} na lista`
+        : `Kit ${kit.nome}: ${total} ${total === 1 ? 'item' : 'itens'} na lista`;
+    avisar(fora.length === 0, titulo, ids, fora);
+  };
+  // aberto pela etiqueta/QR do kit (ou "Emprestar" na tela de kits): o kit já entra na lista
+  const kitInicial = useRef(initialKitId);
+  useEffect(() => {
+    const id = kitInicial.current;
+    kitInicial.current = undefined;
+    if (id == null) return;
+    const k = kits.find((x) => x.id === id);
+    if (k) adicionarKit(k);
+    else avisar(false, 'Este kit não existe mais (foi excluído?)');
+    // só na abertura
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * Leitura (pistola + Enter, foto ou tombo digitado inteiro): tombo exato → o item com aquele tombo
@@ -551,10 +642,21 @@ export function NovoEmprestimoSheet({
    * app → o item (já na lista: +1). false = não é código: a busca por texto decide.
    */
   const adicionarPorCodigo = (texto: string): boolean => {
-    const r = resolverCodigo(texto, items);
+    const r = resolverCodigo(texto, items, kits);
     if (!r) return false;
     if (r.inexistente) {
-      avisar(false, r.inexistente === 'item' ? 'Este item não existe mais (foi apagado?)' : `${r.codigo}: etiqueta de local, não de item`);
+      avisar(
+        false,
+        r.inexistente === 'item'
+          ? 'Este item não existe mais (foi apagado?)'
+          : r.inexistente === 'kit'
+            ? `${r.codigo}: este kit não existe mais (foi excluído?)`
+            : `${r.codigo}: etiqueta de local, não de item`
+      );
+      return true;
+    }
+    if (r.kit) {
+      adicionarKit(r.kit);
       return true;
     }
     if (r.local || !r.item) {
@@ -619,6 +721,31 @@ export function NovoEmprestimoSheet({
   };
   const dirty = !!pessoa || linhas.length > 0 || !!manual;
 
+  // "Salvar como kit": 2+ itens diferentes na lista e nenhum kit com exatamente estes itens e quantidades
+  const juntos = juntarLinhas(linhas).map((l) => ({ itemId: l.itemId, qtd: Math.max(1, l.qtd) }));
+  const composicao = (xs: { itemId: number; qtd: number }[]) => xs.map((x) => `${x.itemId}:${x.qtd}`).sort().join(',');
+  const kitIgual = kits.some((k) => composicao(k.itens) === composicao(juntos));
+  const salvarComoKit = podeKit && juntos.length >= 2 && !kitIgual;
+  const salvarKit = async () => {
+    const nome = (nomeKit ?? '').trim().replace(/\s+/g, ' ');
+    if (busyKit || !nome) return;
+    setBusyKit(true);
+    setErroKit('');
+    try {
+      const k = await api.criarKit({ nome, descricao: '', itens: juntos });
+      onKitSalvo(k);
+      // o kit novo é exatamente esta lista: o empréstimo passa a sair "do kit X" (e não dos que ajudaram a montá-la)
+      setKitsUsados([k.id]);
+      setNomeKit(null);
+      avisar(true, `Kit "${k.nome}" salvo: aparece nos atalhos acima (e em Empréstimos → Kits)`);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) onAuthError(err);
+      else setErroKit(err instanceof Error ? err.message : 'Não deu para salvar o kit');
+    } finally {
+      setBusyKit(false);
+    }
+  };
+
   const escolherManual = () => {
     setManual({ nome: busca.trim(), tipo: 'estudante', setor: '', matricula: '', email: '', telefone: '' });
   };
@@ -651,6 +778,7 @@ export function NovoEmprestimoSheet({
         prazo,
         finalidade: finalidade.trim(),
         ...(temAtraso ? { confirmarPendencia: true, justificativa: justificativa.trim() } : {}),
+        ...(kitsUsados.length ? { kits: kitsUsados } : {}),
       });
       if (!ok) setBusy(false);
     } catch (err) {
@@ -839,6 +967,29 @@ export function NovoEmprestimoSheet({
       {/* 2. Itens */}
       <section className="emp-sec">
         <div className="emp-sec-title"><span className="emp-step">2</span> O que vai levar</div>
+        {kits.length > 0 && (
+          <div className="kit-atalhos" role="group" aria-label="Kits">
+            {kits.map((k) => {
+              const usado = kitsUsados.includes(k.id) && k.itens.some((x) => linhas.some((l) => l.itemId === x.itemId));
+              return (
+                <button
+                  key={k.id}
+                  type="button"
+                  className={`kit-chip${usado ? ' usado' : ''}`}
+                  onClick={() => adicionarKit(k)}
+                  title={`${resumoKit(k, items)}${usado ? ' — tocar de novo soma mais um kit' : ''}`}
+                >
+                  <Icon name={usado ? 'check' : 'kit'} size={15} />
+                  <span className="kit-chip-nome">{k.nome}</span>{' '}
+                  <span className="kit-chip-n">· {k.itens.length} {k.itens.length === 1 ? 'item' : 'itens'}</span>
+                </button>
+              );
+            })}
+            <button type="button" className="link-btn kit-gerenciar" onClick={onKits}>
+              {podeKit ? 'Gerenciar' : 'Ver kits'}
+            </button>
+          </div>
+        )}
         {linhas.map((l, i) => {
           const it = itemOf(l.itemId);
           if (!it) return null;
@@ -847,7 +998,7 @@ export function NovoEmprestimoSheet({
           const marcadosComDefeito = bens.filter((b) => b.prob === 'defeito' && !b.fora && marcado(b));
           // marcado aqui, mas alguém emprestou nesse meio tempo (a lista foi relida): precisa desmarcar
           const marcadosFora = bens.filter((b) => b.fora && marcado(b));
-          const pisca = destaque?.itemId === l.itemId ? ` bip-${destaque.n % 2 ? 'a' : 'b'}` : '';
+          const pisca = destaque?.ids.includes(l.itemId) ? ` bip-${destaque.n % 2 ? 'a' : 'b'}` : '';
           return (
             <div key={l.itemId} className={`emp-linha${pisca}`}>
               <ItemThumb item={it} className="row-foto" />
@@ -932,6 +1083,10 @@ export function NovoEmprestimoSheet({
                   if (!v.trim()) return;
                   if (adicionarPorCodigo(v)) setItemBusca('');
                   else if (sugestoesItens[0]) adicionarItem(sugestoesItens[0]);
+                  else if (sugestoesKits[0]) {
+                    adicionarKit(sugestoesKits[0]);
+                    setItemBusca('');
+                  }
                 }}
               />
             </label>
@@ -940,7 +1095,7 @@ export function NovoEmprestimoSheet({
             </button>
           </div>
           <BipMsg bip={bip} />
-          {(sugestaoTombo || sugestoesItens.length > 0) && (
+          {(sugestaoTombo || sugestoesItens.length > 0 || sugestoesKits.length > 0) && (
             <div className="item-sugs">
               {sugestaoTombo?.item && (
                 <button
@@ -968,13 +1123,79 @@ export function NovoEmprestimoSheet({
                   <span className="item-sug-disp">{it.qty} {it.unit} disponíveis</span>
                 </button>
               ))}
+              {sugestoesKits.map((k) => (
+                <button
+                  key={`kit-${k.id}`}
+                  type="button"
+                  className="item-sug kit"
+                  onClick={() => {
+                    adicionarKit(k);
+                    setItemBusca('');
+                  }}
+                >
+                  <Icon name="kit" size={16} />
+                  <span className="item-sug-nome">
+                    Kit {k.nome}
+                    <span className="item-sug-kit">{resumoKit(k, items)}</span>
+                  </span>
+                  <span className="item-sug-disp">{k.itens.length} {k.itens.length === 1 ? 'item' : 'itens'}</span>
+                </button>
+              ))}
             </div>
           )}
-          {itemBusca.trim() && !sugestaoTombo && sugestoesItens.length === 0 && (
+          {itemBusca.trim() && !sugestaoTombo && sugestoesItens.length === 0 && sugestoesKits.length === 0 && (
             <div className="field-hint">Nenhum item disponível com "{itemBusca.trim()}" (só aparecem itens com unidades em uso).</div>
           )}
           {repetirAviso && <div className="field-hint warn" role="note">{repetirAviso}</div>}
         </div>
+        {salvarComoKit && nomeKit == null && (
+          <button
+            type="button"
+            className="link-btn kit-salvar-link"
+            onClick={() => {
+              setNomeKit('');
+              setErroKit('');
+            }}
+          >
+            <Icon name="kit" size={15} /> Salvar estes {juntos.length} itens como kit
+          </button>
+        )}
+        {nomeKit != null && (
+          <div className="kit-salvar">
+            <label className="field-label" htmlFor="kit-salvar-nome">
+              Salvar como kit <span className="opcional">{juntos.length} itens, com estas quantidades</span>
+            </label>
+            <div className="kit-salvar-row">
+              <input
+                id="kit-salvar-nome"
+                className="field-input"
+                value={nomeKit}
+                onChange={(e) => {
+                  setNomeKit(e.target.value);
+                  setErroKit('');
+                }}
+                placeholder="Nome do kit (ex.: Notebook completo)"
+                maxLength={KIT_NOME_MAX}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    salvarKit();
+                  } else if (e.key === 'Escape') {
+                    // fecha só o "Salvar como kit", não o empréstimo
+                    e.stopPropagation();
+                    setNomeKit(null);
+                  }
+                }}
+              />
+              <button type="button" className="btn-secondary" disabled={busyKit || !nomeKit.trim()} onClick={salvarKit}>
+                {busyKit ? 'Salvando…' : 'Salvar kit'}
+              </button>
+              <button type="button" className="link-btn" onClick={() => setNomeKit(null)}>Cancelar</button>
+            </div>
+            {erroKit && <div className="field-hint err" role="alert">{erroKit}</div>}
+          </div>
+        )}
       </section>
 
       {/* 3. Prazo */}
@@ -1143,6 +1364,14 @@ export function EmprestimoDetalhe({
       )}
 
       <div className="drawer-section-title">Itens</div>
+      {emp.kitNome && (
+        <div className="emp-kit">
+          <Icon name="kit" size={15} />
+          <span>
+            {emp.kitNome.includes(' + ') ? 'Kits' : 'Kit'}: <b>{emp.kitNome}</b>
+          </span>
+        </div>
+      )}
       <div className="emp-itens-det">
         {emp.itens.map((l) => (
           <button key={l.id} type="button" className="emp-item-det" onClick={() => onAbrirItem(l.itemId)}>
@@ -1336,6 +1565,11 @@ export function DevolverSheet({
       setBip((b) => ({ ok, t: msg, n: (b?.n ?? 0) + 1 }));
       if (id != null) setDestaque((d) => ({ id, n: (d?.n ?? 0) + 1 }));
     };
+    // etiqueta de kit: não diz qual unidade voltou (e não tira o "tudo voltou" de quem já ia confirmar)
+    if (lerLinkDoApp(t)?.kit) {
+      avisar(false, 'Etiqueta de kit: leia o tombo ou a etiqueta de cada item que voltou (ou use Tudo voltou em ordem)');
+      return;
+    }
     let base = vRef.current;
     if (modo === 'padrao') {
       base = estadoDevolucao(abertas, false);
@@ -1884,6 +2118,11 @@ export function TermoPrint({ emp, org, usuario, items = [] }: { emp: Emprestimo;
             )}
           </tbody>
         </table>
+        {emp.kitNome && (
+          <div className="termo-kit">
+            <b>{emp.kitNome.includes(' + ') ? 'Kits' : 'Kit'}:</b> {emp.kitNome}
+          </div>
+        )}
         <table className="print-table">
           <thead>
             <tr>

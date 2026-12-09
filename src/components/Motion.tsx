@@ -22,11 +22,16 @@ export function Exit({ show, children, ms = 200 }: { show: boolean; children: Re
       return;
     }
     if (!mounted) return;
-    const t = setTimeout(() => setMounted(false), reducedMotion() ? 0 : ms);
+    if (reducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    const t = setTimeout(() => setMounted(false), ms);
     return () => clearTimeout(t);
   }, [show, mounted, ms]);
 
-  if (!show && !mounted) return null;
+  // sem animação ("reduzir movimento"): sai na mesma hora, junto com o show (um Esc fecha de verdade, já)
+  if (!show && (!mounted || reducedMotion())) return null;
   return <Closing.Provider value={!show}>{show ? children : last.current}</Closing.Provider>;
 }
 

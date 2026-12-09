@@ -1,4 +1,4 @@
-import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, HistoricoPessoa, Item, Lev, LevAtual, Andamento, Member, ModoPendencia, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, PessoaParecida, RegrasEmprestimo, TipoPessoa, User } from './types';
+import type { AdConfig, AvisoSenha, BackupStatus, Conservacao, Emprestimo, HistoricoPessoa, Item, Kit, Lev, LevAtual, Andamento, Member, ModoPendencia, Movement, MovementKind, MovResumo, Perfil, PerfilInfo, Pessoa, PessoaParecida, RegrasEmprestimo, TipoPessoa, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -110,6 +110,15 @@ export interface NovoEmprestimo {
   confirmarPendencia?: boolean;
   /** motivo (obrigatório para o administrador liberar com a regra "bloquear") */
   justificativa?: string;
+  /** kits usados para montar a lista (o nome fica gravado no empréstimo) */
+  kits?: number[];
+}
+
+/** POST/PUT /kits */
+export interface KitPayload {
+  nome: string;
+  descricao: string;
+  itens: { itemId: number; qtd: number }[];
 }
 
 /** Uma linha da devolução: quantos voltaram em cada estado e, quando a linha tem tombos, quais. */
@@ -250,6 +259,12 @@ export const api = {
   juntarPessoas: (id: number, destinoId: number) =>
     post<{ movidos: number; comoResponsavel: number; historico: HistoricoPessoa }>(`/pessoas/${id}/juntar`, { destinoId }),
   regrasEmprestimo: () => request<RegrasEmprestimo>('/emprestimos/regras'),
+  // kits de empréstimo (ver: qualquer perfil; criar/editar/excluir: técnico e administrador)
+  kits: () => request<Kit[]>('/kits'),
+  /** 409 'kit_duplicado' (nome já usado), 400 'item_repetido' / 'item_inexistente' / 'quantidade_invalida' / 'kit_sem_itens' */
+  criarKit: (data: KitPayload) => post<Kit>('/kits', data),
+  salvarKit: (id: number, data: Partial<KitPayload>) => put<Kit>(`/kits/${id}`, data),
+  excluirKit: (id: number) => request<{ ok: true; id: number }>(`/kits/${id}`, { method: 'DELETE' }),
   salvarRegrasEmprestimo: (modo: ModoPendencia) => put<RegrasEmprestimo>('/emprestimos/regras', { modo }),
   adConfig: () => request<AdConfig>('/ad/config'),
   salvarAdConfig: (data: Partial<AdConfig> & { senha?: string }) => put<AdConfig>('/ad/config', data),

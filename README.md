@@ -45,11 +45,11 @@ própria máquina do servidor (`http://localhost:3001`). De outro aparelho, a te
 ### Dados de demonstração
 
 ```bash
-npm run seed    # carrega 25 itens e 4 empréstimos de exemplo — só num banco VAZIO; com dados, só avisa
+npm run seed    # carrega 25 itens, 4 empréstimos e 2 kits de exemplo — só num banco VAZIO; com dados, só avisa
 ```
 
 Recarregar os exemplos por cima de um banco com dados **apaga tudo** (itens, movimentações,
-levantamentos, empréstimos e fotos) e só serve para máquina de teste. Por isso `--force` sozinho não
+levantamentos, empréstimos, kits e fotos) e só serve para máquina de teste. Por isso `--force` sozinho não
 faz nada além de explicar; é preciso `npm run seed -- --force --sim-apagar-tudo`, e mesmo assim o seed
 grava antes um backup completo (banco + fotos) em `data/backups/antes-do-seed-AAAAMMDD-HHmmss.db` e
 `…-fotos/` e diz onde ficou.
@@ -224,8 +224,8 @@ ser mudado depois em **Membros da equipe**. O perfil vale na hora, também em qu
 | Perfil | Pode |
 |---|---|
 | **Administrador** | Tudo: criar membros, mudar perfil, redefinir senha, desativar/reativar, Active Directory, nome do setor, regras de empréstimo (e liberar empréstimo para quem tem atraso, na regra "bloquear"), backup e toda a operação |
-| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, juntar cadastros duplicados de pessoas e backup manual |
-| **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar, devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
+| **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, criar/editar/excluir kits de empréstimo, juntar cadastros duplicados de pessoas e backup manual |
+| **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar (inclusive com kit), devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), criar ou mudar kits, cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
 | **Só consulta** | Ver estoque, empréstimos, relatórios e histórico, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
 
 Os botões que o perfil não usa somem ou ficam travados, com o motivo ("Seu perfil (Bolsista/estagiário)
@@ -326,7 +326,8 @@ Menu **Empréstimos** (no celular, a segunda aba; o botão do meio vira **Empres
    mostra só professores do AD, ou digite o nome de quem não está no AD. Também dá para vincular,
    trocar ou tirar depois, no detalhe do empréstimo. O(a) responsável aparece no termo (com linha
    de assinatura), na lista, na planilha e recebe **cópia** dos e-mails de cobrança.
-3. Escolha os itens (quantidade e os tombos que saíram — dá para **bipar**, veja abaixo), o **prazo**
+3. Escolha os itens (quantidade e os tombos que saíram — dá para **bipar**, veja abaixo, ou tocar num
+   [kit](#kits-de-empréstimo)), o **prazo**
    (Hoje, Amanhã, 3 dias, 1 semana, 15 dias, 30 dias ou uma data) e a finalidade.
 4. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
 
@@ -376,6 +377,30 @@ inteiro que está em Patrimônios (`4522`, `SN 8H2L1` ou `8H2L1`).
   **Tombos devolvidos**; "com quem está" (no detalhe do item) mostra só os tombos que ainda estão fora.
 - **Empréstimos de antes desta versão** continuam valendo: devolvido por inteiro não tem tombo fora;
   devolvido em parte (sem dizer qual tombo voltou) segura os tombos daquela linha até fechar.
+
+### Kits de empréstimo
+
+O que sempre sai junto (notebook + carregador + mouse; adaptador + cabo HDMI para o projetor) vira um
+**kit**: no Novo empréstimo, em *O que vai levar*, cada kit é um atalho ("Notebook completo · 3 itens").
+
+- **Um toque** põe todos os itens do kit na lista; tocar de novo **soma** mais um kit. O que não tem
+  unidade em uso suficiente entra com o que há ou fica de fora, com o aviso ("Carregador: só 0 em uso —
+  tirado do kit"), sem travar o resto. Depois é só marcar os tombos, como sempre. Digitar o nome do kit no
+  campo *Adicionar item* também o encontra.
+- **Salvar como kit:** montou uma lista com 2 itens ou mais que ainda não é um kit? O link *Salvar estes N
+  itens como kit* pede o nome e guarda os itens com as quantidades da lista.
+- **Bipar o kit:** imprima a etiqueta do kit (código de barras `KIT-<nº>` e/ou QR) em Relatórios →
+  **Etiquetas** → aba **Kits**, ou pelo botão **Etiqueta** de cada kit. Bipada no campo *Adicionar item*,
+  põe o kit inteiro; na busca do Estoque (ou o QR pela câmera do celular), abre o Novo empréstimo já com
+  ele; na busca de Empréstimos, abre a devolução do empréstimo em aberto que saiu com aquele kit.
+- **Gerenciar:** botão **Kits** no cabeçalho da tela Empréstimos (no celular, menu do usuário → *Kits de
+  empréstimo*) ou **Gerenciar** ao lado dos atalhos: criar, editar (nome, descrição, itens e quantidades) e
+  excluir (pede confirmação). Técnico e administrador mudam os kits; bolsista e consulta só veem (o bolsista
+  usa os kits para emprestar). O nome é único (não diferencia maiúsculas e acentos).
+- O empréstimo guarda as **próprias linhas** e o **nome do kit**: o detalhe e o termo mostram "Kit: Notebook
+  completo", a planilha (aba Empréstimos) ganha a coluna **Kit**, no fim, e o histórico diz se faltou algo do
+  kit ("kit Notebook completo (sem Headset)"). Editar ou excluir o kit depois **não muda** nenhum empréstimo
+  já feito.
 
 ### Quem deve algo: aviso ao emprestar e histórico da pessoa
 
@@ -461,7 +486,7 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
   `http://IP` na rede
 - **Etiquetas com QR e/ou código de barras:** em Relatórios (**Etiquetas**), no detalhe do item
   (**Etiqueta**) ou na seleção. Escolha **QR**, **Barras** (Code 128) ou **QR + barras**. O código de
-  barras traz `ITEM-<nº>` (itens) ou `LOCAL-<NOME SEM ACENTO>` (locais) e é lido por leitor USB tipo
+  barras traz `ITEM-<nº>` (itens), `LOCAL-<NOME SEM ACENTO>` (locais) ou `KIT-<nº>` (kits de empréstimo) e é lido por leitor USB tipo
   "pistola" (ele digita na busca e aperta Enter: o app abre o item / filtra o local) ou pelo botão
   de ler código. Tombo ou nº de série inteiro + Enter na busca também abre o item. Etiqueta de item: o QR abre o item. Etiqueta de local (prateleira/armário): o QR abre o
   app filtrado no local e o próximo registro já vem com ele. Funciona com a **câmera comum** do
@@ -502,7 +527,8 @@ server/   API Express + SQLite
           paths.js, backup.js, gzip.js, routes.js, auth.js (senhas, sessões, limite de tentativas),
           permissoes.js (perfis de acesso: quem pode o quê),
           db.js (banco e migrações), model.js,
-          levantamento.js, emprestimos.js, ad.js (Active Directory), export.js (planilha),
+          levantamento.js, emprestimos.js, kits.js (kits de empréstimo), ad.js (Active Directory),
+          export.js (planilha),
           normalize.js, vocab.js (+ vocab.exemplo.json), seed.js
 scripts/  windows/ (iniciar-estoque.cmd, config.exemplo.cmd, instalar-/desinstalar-tarefa.ps1)
           linux/estoque.service (systemd)

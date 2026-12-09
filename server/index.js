@@ -101,14 +101,21 @@ server.listen(port, async () => {
     mods = { db, backup };
     if (encerrando) return;
     handler = criarApp();
-    console.log(`Estoque TI — API em http://localhost:${port}`);
+    // nenhum usuário ainda: quem abrir o app de outro aparelho precisa deste código para criar a
+    // primeira conta (na própria máquina, em http://localhost:PORTA, não precisa). Numa escrita só, com
+    // o endereço: quem lê o console vê os dois juntos (não chega o "API em" sem o código)
     const codigo = codigoDePrimeiroAcesso();
-    if (codigo) {
-      // nenhum usuário ainda: quem abrir o app de outro aparelho precisa deste código para criar a
-      // primeira conta (na própria máquina, em http://localhost:PORTA, não precisa)
-      console.log(`Primeiro acesso: nenhum usuário cadastrado. Código de configuração: ${codigo}`);
-      console.log(`  (pedido só ao criar a primeira conta de outro aparelho; em http://localhost:${port} não precisa)`);
-    }
+    console.log(
+      [
+        `Estoque TI — API em http://localhost:${port}`,
+        ...(codigo
+          ? [
+              `Primeiro acesso: nenhum usuário cadastrado. Código de configuração: ${codigo}`,
+              `  (pedido só ao criar a primeira conta de outro aparelho; em http://localhost:${port} não precisa)`,
+            ]
+          : []),
+      ].join('\n')
+    );
     backup.agendarBackups();
     const extra = process.env.BACKUP_DIR ? ` e em ${process.env.BACKUP_DIR}` : '';
     console.log(`Backup automático: em ${backup.statusBackup().pasta}${extra} (1 min após iniciar e a cada 24 h).`);

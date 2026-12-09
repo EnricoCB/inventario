@@ -278,7 +278,7 @@ export function EmprestimosView({
         (e) =>
           !k ||
           normalizeName(
-            [e.pessoa.nome, e.pessoa.login, e.pessoa.setor, e.pessoa.matricula, e.pessoa.email, e.responsavel?.nome ?? '', `#${e.id}`, e.finalidade,
+            [e.pessoa.nome, e.pessoa.login, e.pessoa.setor, e.pessoa.matricula, e.pessoa.email, e.responsavel?.nome ?? '', `#${e.id}`, e.finalidade, e.kitNome ?? '',
               ...e.itens.flatMap((l) => [l.item, l.tombos])].join(' ')
           ).includes(k)
       )
