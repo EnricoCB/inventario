@@ -112,6 +112,15 @@ export interface NovoEmprestimo {
   justificativa?: string;
 }
 
+/** Uma linha da devolução: quantos voltaram em cada estado e, quando a linha tem tombos, quais. */
+export interface LinhaDevolucao {
+  id: number;
+  ok: number;
+  defeito: number;
+  perdido: number;
+  tombos?: { ok: string[]; defeito: string[]; perdido: string[] };
+}
+
 export type LoteAcao = 'local' | 'categoria' | 'repor' | 'descarte';
 
 export interface MovFiltros {
@@ -214,7 +223,8 @@ export const api = {
   emprestimo: (id: number) => request<Emprestimo>(`/emprestimos/${id}`),
   /** 409 { code: 'sem_saldo', item } se não houver unidades em uso suficientes */
   criarEmprestimo: (data: NovoEmprestimo) => post<Emprestimo>('/emprestimos', data),
-  devolver: (id: number, linhas: { id: number; ok: number; defeito: number; perdido: number }[], observacao: string) =>
+  /** 400 'tombo_invalido' / 'tombos_demais' quando um tombo marcado não bate com a linha */
+  devolver: (id: number, linhas: LinhaDevolucao[], observacao: string) =>
     post<Emprestimo>(`/emprestimos/${id}/devolver`, { linhas, observacao }),
   definirResponsavel: (id: number, responsavel: Partial<Pessoa> | null) =>
     put<Emprestimo>(`/emprestimos/${id}/responsavel`, { responsavel }),

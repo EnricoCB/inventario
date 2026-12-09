@@ -65,6 +65,64 @@ export function tomboKey(tombo) {
   return /\d/.test(k) ? k : '';
 }
 
+// ---------- tombos nos empréstimos (MESMO algoritmo em src/types.ts) ----------
+
+/** Tombos de uma linha de empréstimo ("5110, 5111", com ; ou um por linha) → ['5110', '5111']. */
+export function listaTombos(s) {
+  return String(s ?? '')
+    .split(/[,;\n]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+/** Chave para comparar tombo / nº de série: sem acento, caixa e espaços, e sem o "SN" da frente. */
+export function chaveTombo(t) {
+  return normalizeName(t).replace(/^sn[\s:.#-]*/, '').replace(/\s+/g, '');
+}
+
+/** Como o bem aparece (chip, termo): o tombo, se tiver número; senão o nº de série. '' = sem identificação. */
+export function rotuloPatrimonio(p) {
+  if (tomboKey(p.tombo)) return p.tombo;
+  return p.serie || '';
+}
+
+/** A linha de patrimônio cujo tombo (de verdade) ou nº de série é exatamente `codigo`; null se nenhuma. */
+export function acharPatrimonio(rows, codigo) {
+  const k = chaveTombo(codigo);
+  if (!k) return null;
+  return rows.find((p) => (tomboKey(p.tombo) && chaveTombo(p.tombo) === k) || (p.serie && chaveTombo(p.serie) === k)) ?? null;
+}
+
+/**
+ * Observação do patrimônio que indica problema: 'perdido' (extraviado, furtado, não devolvido) ou
+ * 'defeito' (não liga, quebrado, trincado…); null = nada indicado.
+ */
+export function problemaPatrimonio(obs) {
+  const o = normalizeName(obs);
+  if (!o) return null;
+  if (/perdid|extraviad|furtad|roubad|nao devolvid/.test(o)) return 'perdido';
+  if (/defeit|nao liga|quebrad|trincad|queimad|sem imagem|nao da imagem|nao funciona|estufad|mau contato|danificad|nao carrega/.test(o)) {
+    return 'defeito';
+  }
+  return null;
+}
+
+/**
+ * Acrescenta uma nota à observação da linha de patrimônio do bem `codigo` (formato "TOMBO | SN | obs"
+ * preservado; uma obs "ok" é trocada pela nota). Devolve o texto novo, ou null se o bem não está lá.
+ */
+export function anotarPatrimonio(text, codigo, nota) {
+  const linhas = patrimonioLines(text);
+  const rows = linhas.map((l) => parsePatrimonios(l)[0]);
+  const alvo = acharPatrimonio(rows, codigo);
+  if (!alvo) return null;
+  const i = rows.indexOf(alvo);
+  const limpa = String(nota).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const obs = alvo.obs && normalizeName(alvo.obs) !== 'ok' ? `${alvo.obs}; ${limpa}` : limpa;
+  linhas[i] = [alvo.tombo, alvo.serie, obs].join(' | ').replace(/\|\s+\|/, '| |').trim();
+  return linhas.join('\n');
+}
+
 /** Total que a SERTI tem do item: em uso + defeito + descarte + emprestado (fora, mas é nosso). */
 export const itemTotal = (it) =>
   (it.qty ?? 0) + (it.qty_defeito ?? 0) + (it.qty_descarte ?? 0) + (it.qty_emprestado ?? 0);
@@ -96,8 +154,10 @@ export function patrimonioWarnings(items) {
     const rows = parsed.get(it.id);
     const warns = [];
     const total = itemTotal(it);
-    if (rows.length > 0 && rows.length !== total) {
-      warns.push(`${rows.length} ${rows.length === 1 ? 'tombo' : 'tombos'} para ${total} ${it.unit || 'un'}`);
+    // o bem perdido continua na lista (o patrimônio precisa do tombo), mas já não conta no total
+    const presentes = rows.filter((r) => problemaPatrimonio(r.obs) !== 'perdido').length;
+    if (rows.length > 0 && presentes !== total) {
+      warns.push(`${presentes} ${presentes === 1 ? 'tombo' : 'tombos'} para ${total} ${it.unit || 'un'}`);
     }
     const done = new Set();
     for (const r of rows) {

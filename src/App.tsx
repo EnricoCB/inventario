@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, cursorDe, downloads } from './api';
-import type { EstadoPayload, ItemPatch, LoteAcao, NovoEmprestimo } from './api';
+import type { EstadoPayload, ItemPatch, LinhaDevolucao, LoteAcao, NovoEmprestimo } from './api';
 import type { Acao, BackupStatus, Emprestimo, Item, Lev, LevAtual, Movement, PerfilInfo, Pessoa, User } from './types';
 import {
   categoryOptions,
+  chaveDoBem,
   hasDefect,
   locationOptions,
   needsRepor,
   normalizeName,
-  patrimonioLines,
+  parsePatrimonios,
   toDiscard,
   tomboWarnings,
   total,
@@ -33,7 +34,7 @@ import {
   TermoPrint,
   TextoSheet,
 } from './components/EmprestimoSheets';
-import { codigoLocal, lerLinkDoApp } from './codigos';
+import { resolverCodigo, vibrarLeitura } from './codigos';
 import { Exit, useClosing } from './components/Motion';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
 import { QtyPopover } from './components/QtyPopover';
@@ -157,6 +158,8 @@ export default function App() {
   const [orgName, setOrgName] = useState('');
 
   const [view, setView] = useState<View>('estoque');
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('Todas');
   const [lowOnly, setLowOnly] = useState(false);
@@ -179,13 +182,23 @@ export default function App() {
   const [empLoaded, setEmpLoaded] = useState(false);
   const [empOpen, setEmpOpen] = useState<Emprestimo | null>(null);
   /** itemId: emprestar a partir do item; pessoa/linhas: "Novo empréstimo para esta pessoa" / "Repetir último" */
-  const [novoEmp, setNovoEmp] = useState<{ itemId?: number; pessoa?: Partial<Pessoa>; linhas?: { itemId: number; qtd: number }[] } | null>(null);
+  const [novoEmp, setNovoEmp] = useState<{
+    itemId?: number;
+    /** tombo lido que abriu o item (vem marcado) */
+    tombo?: string;
+    pessoa?: Partial<Pessoa>;
+    linhas?: { itemId: number; qtd: number }[];
+  } | null>(null);
   /** histórico da pessoa aberto (PessoaSheet) */
   const [pessoaAberta, setPessoaAberta] = useState<number | null>(null);
   /** sobe a cada mudança em empréstimo: o Novo empréstimo e o histórico da pessoa releem as pendências */
   const [empVer, setEmpVer] = useState(0);
   const [regrasOpen, setRegrasOpen] = useState(false);
   const [devolverEmp, setDevolverEmp] = useState<Emprestimo | null>(null);
+  /** devolução aberta pelo leitor: a linha (e o tombo) lidos já vêm marcados como bons */
+  const [devolverIni, setDevolverIni] = useState<{ linhaId: number; tombo?: string } | null>(null);
+  /** filtro pedido à lista de Empréstimos pelo leitor (n muda a cada pedido; focar: o campo volta a ter o foco) */
+  const [empFiltro, setEmpFiltro] = useState<{ texto: string; n: number; focar?: boolean }>({ texto: '', n: 0 });
   const [renovarEmp, setRenovarEmp] = useState<Emprestimo | null>(null);
   const [respEmp, setRespEmp] = useState<Emprestimo | null>(null);
   const [textoEmp, setTextoEmp] = useState<{ kind: 'nota' | 'cancelar'; emp: Emprestimo } | null>(null);
@@ -782,11 +795,17 @@ export default function App() {
         if (err instanceof ApiError && err.code === 'sem_saldo' && err.data?.item) upsertItem(err.data.item as Item);
         // pendência (atraso) e motivo da liberação: o próprio sheet mostra e pede a confirmação
         if (err instanceof ApiError && ['pessoa_com_pendencia', 'pendencia_bloqueada', 'justificativa_obrigatoria'].includes(err.code ?? '')) throw err;
+        // tombo que outra pessoa acabou de emprestar (ou que não existe / a mais): o sheet mostra qual, e a
+        // lista é relida para o chip aparecer como "com fulano"
+        if (err instanceof ApiError && ['tombo_emprestado', 'tombo_inexistente', 'tombos_demais', 'tombo_repetido'].includes(err.code ?? '')) {
+          if (err.code === 'tombo_emprestado' || err.code === 'tombo_inexistente') reloadLight().catch(quietError);
+          throw err;
+        }
         handleApiError(err);
         return false;
       }
     },
-    [run, aposEmprestimo, toast, handleApiError, upsertItem]
+    [run, aposEmprestimo, toast, handleApiError, upsertItem, reloadLight, quietError]
   );
 
   /** Abre o detalhe do empréstimo (da lista na hora; o histórico de eventos chega em seguida). */
@@ -803,12 +822,13 @@ export default function App() {
   );
 
   const devolverEmprestimo = useCallback(
-    async (linhas: { id: number; ok: number; defeito: number; perdido: number }[], obs: string): Promise<boolean> => {
+    async (linhas: LinhaDevolucao[], obs: string): Promise<boolean> => {
       if (!devolverEmp) return false;
       try {
         const emp = await run(() => api.devolver(devolverEmp.id, linhas, obs));
         aposEmprestimo(emp);
         setDevolverEmp(null);
+        if (devolverIni && viewRef.current === 'emprestimos') setEmpFiltro((f) => ({ texto: '', n: f.n + 1, focar: true }));
         toast(emp.ativo ? `Devolução parcial · ${emp.pendente} ainda com ${emp.pessoa.nome}` : `Devolvido · ${emp.pessoa.nome}`, 3600);
         return true;
       } catch (err) {
@@ -816,7 +836,7 @@ export default function App() {
         return false;
       }
     },
-    [devolverEmp, run, aposEmprestimo, toast, handleApiError]
+    [devolverEmp, devolverIni, run, aposEmprestimo, toast, handleApiError]
   );
 
   const renovarEmprestimo = useCallback(
@@ -1071,9 +1091,13 @@ export default function App() {
     },
     [permite]
   );
+  /** item aberto pela leitura de um tombo: o "Emprestar" do detalhe já vem com aquele tombo marcado */
+  const tomboLido = useRef<{ itemId: number; tombo: string } | null>(null);
   const openNovoEmp = useCallback(
     (itemId?: number) => {
-      if (permite('emprestimo.criar')) setNovoEmp(itemId != null ? { itemId } : {});
+      if (!permite('emprestimo.criar')) return;
+      const tombo = itemId != null && tomboLido.current?.itemId === itemId ? tomboLido.current.tombo : undefined;
+      setNovoEmp(itemId != null ? { itemId, tombo } : {});
     },
     [permite]
   );
@@ -1085,6 +1109,7 @@ export default function App() {
   const openDrawer = useCallback(
     (it: Item) => {
       if (drawerIdRef.current !== it.id && !podeFecharDrawer()) return false;
+      tomboLido.current = null;
       setDrawerId(it.id); // o histórico do item vem pelo efeito do drawerId
       return true;
     },
@@ -1101,34 +1126,34 @@ export default function App() {
     [reloadLevs, reloadLight, quietError]
   );
 
-  /** Código lido (foto, digitado ou QR do app): abre o item ou filtra a lista. */
-  const handleCode = useCallback(
+  /** Código lido na tela Estoque (foto, digitado, QR do app ou pistola): abre o item ou filtra a lista. */
+  const abrirCodigoNoEstoque = useCallback(
     (raw: string) => {
       setScanOpen(false);
       setView('estoque');
-      const link = lerLinkDoApp(raw);
-      if (link?.item) {
-        const it = items.find((i) => i.id === link.item);
-        if (it) openDrawer(it);
-        else toast('Este item não existe mais (foi apagado?)', 3600);
+      const r = resolverCodigo(raw, items);
+      if (r?.inexistente === 'item') {
+        toast('Este item não existe mais (foi apagado?)', 3600);
         return;
       }
-      if (link?.localCodigo) {
-        // código de barras do local (sem acentos): acha o local de verdade pelo mesmo cálculo
-        const locais = [...new Set(items.map((i) => i.location.trim()).filter(Boolean))];
-        const achado = locais.find((l) => codigoLocal(l) === link.localCodigo);
-        if (!achado) {
-          toast(`Local ${link.localCodigo.slice(6)} não encontrado nos itens`, 3600);
-          return;
+      if (r?.inexistente === 'local') {
+        toast(`Local ${r.codigo.slice(6)} não encontrado nos itens`, 3600);
+        return;
+      }
+      if (r?.local) {
+        setSearch(r.local);
+        rememberLocation(r.local);
+        toast(`Local: ${r.local} · o próximo registro já vem com este local`, 3600);
+        return;
+      }
+      if (r?.item) {
+        if (openDrawer(r.item) && r.tombo) {
+          tomboLido.current = { itemId: r.item.id, tombo: r.tombo };
+          toast(`Código ${raw} → ${r.item.name}`, 3200);
         }
-        link.local = achado;
-      }
-      if (link?.local) {
-        setSearch(link.local);
-        rememberLocation(link.local);
-        toast(`Local: ${link.local} · o próximo registro já vem com este local`, 3600);
         return;
       }
+      // não é um tombo exato: procura o trecho nos patrimônios (ou o nome inteiro)
       const code = normalizeName(raw);
       const hits = items.filter(
         (it) => normalizeName(it.patrimonios).includes(code) || normalizeName(it.name) === code
@@ -1142,6 +1167,97 @@ export default function App() {
       }
     },
     [items, openDrawer, toast, rememberLocation]
+  );
+
+  /**
+   * Código lido na tela Empréstimos (pistola na busca, Ler código): acha o empréstimo em aberto com
+   * aquele tombo (ou item) e abre a devolução já com ele marcado como bom. Vários empréstimos com o
+   * mesmo item: filtra a lista e pede para escolher. origem 'busca': texto que não é código nem tombo
+   * emprestado fica só como filtro (devolve false).
+   */
+  const devolverPorCodigo = useCallback(
+    (raw: string, origem: 'busca' | 'leitor'): boolean => {
+      setScanOpen(false);
+      const texto = raw.trim();
+      if (!texto) return false;
+      const r = resolverCodigo(texto, items);
+      const verNoEstoque = r?.item || r?.local ? { label: 'Ver no estoque', run: () => abrirCodigoNoEstoque(texto) } : undefined;
+      if (r?.inexistente) {
+        vibrarLeitura(false);
+        toast(r.inexistente === 'item' ? 'Este item não existe mais (foi apagado?)' : `Local ${r.codigo.slice(6)} não encontrado nos itens`, 3600);
+        return true;
+      }
+      if (r?.local) {
+        vibrarLeitura(false);
+        toast(`Etiqueta de local (${r.local}): para devolver, leia o tombo ou a etiqueta do item`, 5000, verNoEstoque);
+        return true;
+      }
+      const ativos = emprestimos.filter((e) => e.ativo);
+      type Alvo = { emp: Emprestimo; linhaId: number; tombo?: string };
+      let alvos: Alvo[] = [];
+      let rotulo = texto;
+      // tombo: a linha onde ele ainda está fora (comparando o bem, não o texto: "SN 8H2L1" = 4522)
+      const comTombo = (itemId: number | null, t: string) =>
+        ativos.flatMap((e) =>
+          e.itens
+            .filter((l) => itemId == null || l.itemId === itemId)
+            .flatMap((l) => {
+              const rows = parsePatrimonios(items.find((i) => i.id === l.itemId)?.patrimonios ?? '');
+              const k = chaveDoBem(rows, t);
+              const fora = l.tombosFora.find((x) => chaveDoBem(rows, x) === k);
+              return fora ? [{ emp: e, linhaId: l.id, tombo: fora }] : [];
+            })
+        );
+      // unidades da linha que saíram sem tombo marcado (empréstimos de antes do controle por tombo)
+      const semTomboDoItem = (itemId: number) =>
+        ativos.flatMap((e) => e.itens.filter((l) => l.itemId === itemId && l.pendente > l.tombosFora.length).map((l) => ({ emp: e, linhaId: l.id })));
+      if (r?.item && r.tombo) {
+        alvos = comTombo(r.item.id, r.tombo);
+        rotulo = r.tombo;
+        // o tombo não foi marcado ao emprestar: vale a linha do item com unidade sem tombo
+        if (!alvos.length) alvos = semTomboDoItem(r.item.id);
+      } else if (r?.item) {
+        alvos = ativos.flatMap((e) => e.itens.filter((l) => l.itemId === r.item!.id && l.pendente > 0).map((l) => ({ emp: e, linhaId: l.id })));
+        rotulo = r.item.name;
+      } else {
+        // tombo digitado à mão no empréstimo (item sem patrimônios): procura nos tombos que estão fora
+        alvos = comTombo(null, texto);
+        if (!alvos.length && origem === 'busca') return false;
+      }
+      const emps = [...new Map(alvos.map((a) => [a.emp.id, a.emp])).values()];
+      if (emps.length === 1) {
+        const a = alvos[0];
+        vibrarLeitura();
+        setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
+        if (!permRef.current.pode('emprestimo.devolver')) {
+          abrirEmprestimo(a.emp.id);
+          toast(`#${a.emp.id} · ${a.emp.pessoa.nome} — ${permRef.current.motivo('emprestimo.devolver')}`, 4000);
+          return true;
+        }
+        setDevolverEmp(a.emp);
+        setDevolverIni({ linhaId: a.linhaId, tombo: a.tombo });
+        return true;
+      }
+      vibrarLeitura(false);
+      if (emps.length > 1) {
+        setEmpFiltro((f) => ({ texto: rotulo, n: f.n + 1 }));
+        toast(`${emps.length} empréstimos com ${rotulo} — escolha`, 4200);
+        return true;
+      }
+      setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
+      toast(`Nenhum empréstimo em aberto com ${rotulo}`, 4200, verNoEstoque);
+      return true;
+    },
+    [items, emprestimos, toast, abrirCodigoNoEstoque, abrirEmprestimo]
+  );
+
+  /** Código lido pelo leitor (foto, QR): na tela Empréstimos acha o empréstimo; nas outras, o item. */
+  const handleCode = useCallback(
+    (raw: string) => {
+      if (viewRef.current === 'emprestimos') devolverPorCodigo(raw, 'leitor');
+      else abrirCodigoNoEstoque(raw);
+    },
+    [devolverPorCodigo, abrirCodigoNoEstoque]
   );
 
   // Link do QR (?item= / ?local=): abre assim que os itens carregam (também depois do login)
@@ -1430,22 +1546,9 @@ export default function App() {
                     onSelecting={setSelecting}
                     onScan={() => setScanOpen(true)}
                     onSearchEnter={(text) => {
-                      // leitor USB ("pistola") digita o código e aperta Enter na busca
-                      const t = text.trim();
-                      if (!t) return;
-                      if (lerLinkDoApp(t)) handleCode(t);
-                      else {
-                        const code = normalizeName(t);
-                        // só "atira" se o texto for um tombo/nº de série inteiro de exatamente um item
-                        const hits = items.filter((it) =>
-                          patrimonioLines(it.patrimonios).some((l) =>
-                            normalizeName(l)
-                              .split(' | ')
-                              .some((campo) => campo === code || campo.replace(/^sn /, '') === code)
-                          )
-                        );
-                        if (hits.length === 1) handleCode(t);
-                      }
+                      // leitor USB ("pistola") digita o código e aperta Enter na busca: só "atira" se for
+                      // código do app ou tombo/nº de série inteiro de exatamente um item (senão, é filtro)
+                      if (resolverCodigo(text, items)) abrirCodigoNoEstoque(text);
                     }}
                   />
                 </>
@@ -1546,9 +1649,15 @@ export default function App() {
                 onPessoa={setPessoaAberta}
                 onDevolver={(id) => {
                   const e = emprestimos.find((x) => x.id === id);
-                  if (e && permite('emprestimo.devolver')) setDevolverEmp(e);
+                  if (e && permite('emprestimo.devolver')) {
+                    setDevolverEmp(e);
+                    setDevolverIni(null);
+                  }
                 }}
                 onCobrar={cobrar}
+                onCodigo={(t) => devolverPorCodigo(t, 'busca')}
+                onScan={() => setScanOpen(true)}
+                filtro={empFiltro}
               />
             </>
           ) : (
@@ -1642,7 +1751,9 @@ export default function App() {
           {novoEmp && (
             <NovoEmprestimoSheet
               items={items}
+              emprestimos={emprestimos}
               initialItemId={novoEmp.itemId}
+              initialTombo={novoEmp.tombo}
               initialPessoa={novoEmp.pessoa}
               initialLinhas={novoEmp.linhas}
               versao={empVer}
@@ -1659,7 +1770,11 @@ export default function App() {
           {empOpen && (
             <EmprestimoDetalhe
               emp={empOpen}
-              onDevolver={() => permite('emprestimo.devolver') && setDevolverEmp(empOpen)}
+              onDevolver={() => {
+                if (!permite('emprestimo.devolver')) return;
+                setDevolverEmp(empOpen);
+                setDevolverIni(null);
+              }}
               onRenovar={() => permite('emprestimo.renovar') && setRenovarEmp(empOpen)}
               onCancelar={() => permite('emprestimo.cancelar') && setTextoEmp({ kind: 'cancelar', emp: empOpen })}
               onNota={() => permite('emprestimo.anotar') && setTextoEmp({ kind: 'nota', emp: empOpen })}
@@ -1710,7 +1825,20 @@ export default function App() {
           )}
         </Exit>
         <Exit show={!!devolverEmp}>
-          {devolverEmp && <DevolverSheet emp={devolverEmp} onSubmit={devolverEmprestimo} onClose={() => setDevolverEmp(null)} />}
+          {devolverEmp && (
+            <DevolverSheet
+              key={`dev-${devolverEmp.id}-${devolverIni?.linhaId ?? 0}-${devolverIni?.tombo ?? ''}`}
+              emp={devolverEmp}
+              items={items}
+              inicial={devolverIni}
+              onSubmit={devolverEmprestimo}
+              onClose={() => {
+                setDevolverEmp(null);
+                // aberto pela leitura na lista: o campo de busca volta a receber a próxima leitura
+                if (devolverIni && viewRef.current === 'emprestimos') setEmpFiltro((f) => ({ texto: '', n: f.n + 1, focar: true }));
+              }}
+            />
+          )}
         </Exit>
         <Exit show={!!respEmp}>
           {respEmp && (
@@ -1881,7 +2009,7 @@ export default function App() {
       </div>
 
       {termoEmp ? (
-        <TermoPrint emp={termoEmp} org={orgName || 'Setor de TI'} usuario={user.name} />
+        <TermoPrint emp={termoEmp} org={orgName || 'Setor de TI'} usuario={user.name} items={items} />
       ) : etqJob ? (
         <EtiquetasPrint job={etqJob} org={orgName || 'Setor de TI'} />
       ) : (

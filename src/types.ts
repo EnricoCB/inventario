@@ -427,6 +427,65 @@ export function tomboKey(tombo: string): string {
   return /\d/.test(k) ? k : '';
 }
 
+// ---------- tombos nos empréstimos (MESMO algoritmo de server/normalize.js) ----------
+
+/** Tombos de uma linha de empréstimo ("5110, 5111", com ; ou um por linha) → ['5110', '5111']. */
+export function listaTombos(s: string | null | undefined): string[] {
+  return String(s ?? '')
+    .split(/[,;\n]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+/** Chave para comparar tombo / nº de série: sem acento, caixa e espaços, e sem o "SN" da frente. */
+export function chaveTombo(t: string): string {
+  return normalizeName(t).replace(/^sn[\s:.#-]*/, '').replace(/\s+/g, '');
+}
+
+/** Como o bem aparece (chip, termo): o tombo, se tiver número; senão o nº de série. '' = sem identificação. */
+export function rotuloPatrimonio(p: Patrimonio): string {
+  if (tomboKey(p.tombo)) return p.tombo;
+  return p.serie || '';
+}
+
+/** A linha de patrimônio cujo tombo (de verdade) ou nº de série é exatamente `codigo`; null se nenhuma. */
+export function acharPatrimonio(rows: Patrimonio[], codigo: string): Patrimonio | null {
+  const k = chaveTombo(codigo);
+  if (!k) return null;
+  return rows.find((p) => (tomboKey(p.tombo) && chaveTombo(p.tombo) === k) || (p.serie && chaveTombo(p.serie) === k)) ?? null;
+}
+
+/** Observação do patrimônio que indica problema: 'perdido' (extraviado, furtado…) ou 'defeito'. */
+export function problemaPatrimonio(obs: string): 'perdido' | 'defeito' | null {
+  const o = normalizeName(obs);
+  if (!o) return null;
+  if (/perdid|extraviad|furtad|roubad|nao devolvid/.test(o)) return 'perdido';
+  if (/defeit|nao liga|quebrad|trincad|queimad|sem imagem|nao da imagem|nao funciona|estufad|mau contato|danificad|nao carrega/.test(o)) {
+    return 'defeito';
+  }
+  return null;
+}
+
+/** Chave do bem: a da linha de patrimônio que o texto identifica (tombo ou nº de série), senão a do texto. */
+export function chaveDoBem(rows: Patrimonio[], t: string): string {
+  const p = acharPatrimonio(rows, t);
+  return chaveTombo(p ? rotuloPatrimonio(p) || t : t);
+}
+
+/** Bens do item com identificação (tombo ou nº de série), sem repetir: { rotulo, p }[]. */
+export function bensDoItem(it: Pick<Item, 'patrimonios'>): { rotulo: string; p: Patrimonio }[] {
+  const out: { rotulo: string; p: Patrimonio }[] = [];
+  const vistos = new Set<string>();
+  for (const p of parsePatrimonios(it.patrimonios)) {
+    const rotulo = rotuloPatrimonio(p);
+    const k = chaveTombo(rotulo);
+    if (!rotulo || !k || vistos.has(k)) continue;
+    vistos.add(k);
+    out.push({ rotulo, p });
+  }
+  return out;
+}
+
 /**
  * Avisos de tombos por item (mesma regra da planilha):
  *  "3 tombos para 4 un" · "tombo 4521 repetido" · "tombo 4521 repetido em Monitor 24"".
@@ -450,8 +509,10 @@ export function tomboWarnings(items: Item[]): Map<number, string[]> {
     const rows = parsed.get(it.id) ?? [];
     const warns: string[] = [];
     const t = total(it);
-    if (rows.length > 0 && rows.length !== t) {
-      warns.push(`${rows.length} ${rows.length === 1 ? 'tombo' : 'tombos'} para ${t} ${it.unit || 'un'}`);
+    // o bem perdido continua na lista (o patrimônio precisa do tombo), mas já não conta no total
+    const presentes = rows.filter((r) => problemaPatrimonio(r.obs) !== 'perdido').length;
+    if (rows.length > 0 && presentes !== t) {
+      warns.push(`${presentes} ${presentes === 1 ? 'tombo' : 'tombos'} para ${t} ${it.unit || 'un'}`);
     }
     const done = new Set<string>();
     for (const r of rows) {
@@ -642,6 +703,10 @@ export interface EmprestimoLinha {
   fotoTs: number | null;
   qtd: number;
   tombos: string;
+  /** tombos que já voltaram (bons, com defeito ou perdidos) — "5110, 5111" */
+  tombosDevolvidos: string;
+  /** tombos que ainda estão com a pessoa */
+  tombosFora: string[];
   ok: number;
   defeito: number;
   perdido: number;

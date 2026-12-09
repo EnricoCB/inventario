@@ -3,6 +3,8 @@
 // a câmera comum do celular já abre o app direto no item ou no local.
 import qrcode from 'qrcode-generator';
 import JsBarcode from 'jsbarcode';
+import type { Item, Patrimonio } from './types';
+import { acharPatrimonio, parsePatrimonios, rotuloPatrimonio } from './types';
 
 type Fonte = { img: CanvasImageSource; w: number; h: number; close: () => void };
 
@@ -169,4 +171,61 @@ export function lerLinkDoApp(texto: string): { item?: number; local?: string; lo
     /* não é URL */
   }
   return null;
+}
+
+/** O que um código lido quer dizer no app (veja resolverCodigo). */
+export interface CodigoLido {
+  /** item: etiqueta ITEM-n, QR do app (?item=) ou tombo / nº de série exato */
+  item?: Item;
+  /** quando o código é um tombo ou nº de série: o tombo daquele bem (como aparece nos chips e no termo) */
+  tombo?: string;
+  /** a linha de patrimônio do bem lido (a observação diz se tem defeito) */
+  patrimonio?: Patrimonio;
+  /** local: QR do app (?local=) ou etiqueta LOCAL-… */
+  local?: string;
+  /** era um código do app, mas o item ou o local não existe (mais) */
+  inexistente?: 'item' | 'local';
+  /** o texto lido (para as mensagens) */
+  codigo: string;
+}
+
+/**
+ * Código lido (leitor USB "pistola", foto, QR, digitado) → o que ele é no app:
+ *  - ITEM-12 ou o link do QR (?item=12): o item;
+ *  - LOCAL-ARMARIO A (comparado com codigoLocal de cada local dos itens) ou ?local=Armário A: o local;
+ *  - tombo ou nº de série INTEIRO de uma linha de patrimônio ("4522", "SN 8H2L1", "8H2L1"): o item, com o tombo.
+ * null: nem código do app nem tombo exato de um só item (a tela cai na busca por texto).
+ */
+export function resolverCodigo(texto: string, items: Item[]): CodigoLido | null {
+  const codigo = texto.trim();
+  if (!codigo) return null;
+  const link = lerLinkDoApp(codigo);
+  if (link?.item) {
+    const item = items.find((i) => i.id === link.item);
+    return item ? { item, codigo } : { inexistente: 'item', codigo };
+  }
+  if (link?.localCodigo) {
+    // código de barras do local (sem acentos): acha o local de verdade pelo mesmo cálculo
+    const locais = [...new Set(items.map((i) => i.location.trim()).filter(Boolean))];
+    const local = locais.find((l) => codigoLocal(l) === link.localCodigo);
+    return local ? { local, codigo } : { inexistente: 'local', codigo: link.localCodigo };
+  }
+  if (link?.local) return { local: link.local, codigo };
+  let achado: CodigoLido | null = null;
+  for (const item of items) {
+    const p = acharPatrimonio(parsePatrimonios(item.patrimonios), codigo);
+    if (!p) continue;
+    if (achado && achado.item !== item) return null; // o mesmo tombo em dois itens: a busca mostra os dois
+    achado ??= { item, tombo: rotuloPatrimonio(p), patrimonio: p, codigo };
+  }
+  return achado;
+}
+
+/** Vibração curta de confirmação (celular com suporte; no computador não faz nada). */
+export function vibrarLeitura(ok = true) {
+  try {
+    navigator.vibrate?.(ok ? 30 : [40, 60, 40]);
+  } catch {
+    /* sem vibração */
+  }
 }

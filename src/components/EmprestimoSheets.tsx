@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AdConfig, Emprestimo, EmprestimoEvento, HistoricoPessoa, Item, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
-import { ESTADO_EMPRESTIMO, TIPO_PESSOA, normalizeName, patrimonioLines, prazoTexto, tipoPessoaLabel } from '../types';
-import { api, ApiError, type NovoEmprestimo } from '../api';
+import type { AdConfig, Emprestimo, EmprestimoEvento, EmprestimoLinha, HistoricoPessoa, Item, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
+import {
+  ESTADO_EMPRESTIMO,
+  TIPO_PESSOA,
+  acharPatrimonio,
+  bensDoItem,
+  chaveDoBem,
+  chaveTombo,
+  listaTombos,
+  normalizeName,
+  parsePatrimonios,
+  prazoTexto,
+  problemaPatrimonio,
+  tipoPessoaLabel,
+} from '../types';
+import { api, ApiError, type LinhaDevolucao, type NovoEmprestimo } from '../api';
+import { resolverCodigo, vibrarLeitura } from '../codigos';
 import { Sheet } from './Sheet';
+import { ScanSheet } from './ScanSheet';
+import { Exit } from './Motion';
 import { Stepper, toCount } from './fields';
 import { Icon, categoryIcon } from './Icons';
 import { Avatar, EstadoPill, PessoaChip, SeloPendencia, TipoBadge } from './Emprestimos';
@@ -245,6 +261,39 @@ export function ResponsavelSheet({
   );
 }
 
+// ------------------------------------------------------------------ leitura de código (pistola / foto)
+
+/** Aviso da última leitura (fica embaixo do campo): ok = verde, senão âmbar. n muda a cada leitura. */
+type Bip = { ok: boolean; t: string; n: number };
+
+function BipMsg({ bip }: { bip: Bip | null }) {
+  if (!bip) return null;
+  return (
+    <div key={bip.n} className={`bip-msg ${bip.ok ? 'ok' : 'warn'}`} role="status">
+      <Icon name={bip.ok ? 'check' : 'alert'} size={15} />
+      <span>{bip.t}</span>
+    </div>
+  );
+}
+
+/** Erro embaixo do sheet: rola até ele (o botão fica no rodapé, longe do fim do conteúdo). */
+function ErroVisivel({ erro }: { erro: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: 'nearest' });
+  }, [erro]);
+  return (
+    <div ref={ref} className="reg-error" role="alert">
+      {erro}
+    </div>
+  );
+}
+
+/** Computador com mouse (onde fica o leitor USB): o campo de leitura pode ganhar o foco sem abrir teclado. */
+const temMouse = () => !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
+
+const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] ?? nome;
+
 // ------------------------------------------------------------------ novo empréstimo
 
 interface Linha {
@@ -272,7 +321,9 @@ export function juntarLinhas(linhas: Linha[]): { itemId: number; qtd: number; to
 
 export function NovoEmprestimoSheet({
   items,
+  emprestimos,
   initialItemId,
+  initialTombo,
   initialPessoa,
   initialLinhas,
   versao,
@@ -284,7 +335,11 @@ export function NovoEmprestimoSheet({
   onClose,
 }: {
   items: Item[];
+  /** empréstimos (para saber quais tombos já estão fora, e com quem) */
+  emprestimos: Emprestimo[];
   initialItemId?: number;
+  /** o item foi aberto lendo este tombo: ele já vem marcado (se não estiver emprestado) */
+  initialTombo?: string;
   /** "Novo empréstimo para esta pessoa" (histórico da pessoa) */
   initialPessoa?: Partial<Pessoa>;
   /** "Repetir último empréstimo": os mesmos itens */
@@ -313,11 +368,16 @@ export function NovoEmprestimoSheet({
   const [adOn, setAdOn] = useState<boolean | null>(null);
   const [buscando, setBuscando] = useState(false);
   const [manual, setManual] = useState<null | { nome: string; tipo: TipoPessoa; setor: string; matricula: string; email: string; telefone: string }>(null);
-  const [linhas, setLinhas] = useState<Linha[]>(() =>
-    initialItemId
-      ? [{ itemId: initialItemId, qtd: '1', tombos: [], tombosLivre: '' }]
-      : (initialLinhas ?? []).map((l) => ({ itemId: l.itemId, qtd: String(l.qtd), tombos: [], tombosLivre: '' }))
-  );
+  const [linhas, setLinhas] = useState<Linha[]>(() => {
+    if (!initialItemId) return (initialLinhas ?? []).map((l) => ({ itemId: l.itemId, qtd: String(l.qtd), tombos: [], tombosLivre: '' }));
+    const it = items.find((i) => i.id === initialItemId);
+    const rows = parsePatrimonios(it?.patrimonios ?? '');
+    const p = initialTombo ? acharPatrimonio(rows, initialTombo) : null;
+    const k = initialTombo ? chaveDoBem(rows, initialTombo) : '';
+    const fora = emprestimos.some((e) => e.itens.some((l) => l.itemId === initialItemId && l.tombosFora?.some((t) => chaveDoBem(rows, t) === k)));
+    const livre = !!p && !fora && problemaPatrimonio(p.obs) !== 'perdido';
+    return [{ itemId: initialItemId, qtd: '1', tombos: livre && initialTombo ? [initialTombo] : [], tombosLivre: '' }];
+  });
   const [responsavel, setResponsavel] = useState<Partial<Pessoa> | null>(null);
   const [itemBusca, setItemBusca] = useState('');
   const [prazo, setPrazo] = useState(() => hoje0() + 7 * DIA);
@@ -325,11 +385,29 @@ export function NovoEmprestimoSheet({
   const [erro, setErro] = useState('');
   const [busy, setBusy] = useState(false);
   const buscaRef = useRef<HTMLInputElement>(null);
+  const itemRef = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
+  /** linhas atuais (a pistola pode mandar duas leituras antes de a tela atualizar) */
+  const linhasRef = useRef(linhas);
+  linhasRef.current = linhas;
+  const [bip, setBip] = useState<Bip | null>(null);
+  /** linha que acabou de receber uma leitura (pisca) */
+  const [destaque, setDestaque] = useState<{ itemId: number; n: number } | null>(null);
+  const [scan, setScan] = useState(false);
 
   useEffect(() => {
     buscaRef.current?.focus();
   }, []);
+  // a cada leitura, o campo (com o aviso) fica à vista: as linhas novas o empurram para baixo
+  useEffect(() => {
+    if (bip) itemRef.current?.closest('.item-add')?.scrollIntoView({ block: 'nearest' });
+  }, [bip]);
+  // o destaque da linha lida dura pouco (não parece "selecionada" depois)
+  useEffect(() => {
+    if (!destaque) return;
+    const t = setTimeout(() => setDestaque(null), 1600);
+    return () => clearTimeout(t);
+  }, [destaque]);
 
   const setPessoa = (p: Partial<Pessoa> | null) => {
     setPessoaState(p);
@@ -421,8 +499,124 @@ export function NovoEmprestimoSheet({
       .filter((i) => normalizeName(`${i.name} ${i.patrimonios} ${i.category}`).includes(k))
       .slice(0, 6);
   }, [itemBusca, items, linhas]);
+  /** o texto digitado é um tombo / nº de série exato: a sugestão marca aquele tombo */
+  const sugestaoTombo = useMemo(() => {
+    const r = itemBusca.trim().length >= 3 ? resolverCodigo(itemBusca, items) : null;
+    return r?.item && r.tombo ? r : null;
+  }, [itemBusca, items]);
+
+  // tombos que estão fora agora, por item (chave do bem → com quem): os chips mostram desabilitados
+  const foraPorItem = useMemo(() => {
+    const m = new Map<number, Map<string, { pessoa: string; id: number }>>();
+    for (const e of emprestimos) {
+      for (const l of e.itens) {
+        if (!l.tombosFora?.length) continue;
+        const rows = parsePatrimonios(items.find((i) => i.id === l.itemId)?.patrimonios ?? '');
+        const doItem = m.get(l.itemId) ?? new Map<string, { pessoa: string; id: number }>();
+        for (const t of l.tombosFora) doItem.set(chaveDoBem(rows, t), { pessoa: e.pessoa.nome, id: e.id });
+        m.set(l.itemId, doItem);
+      }
+    }
+    return m;
+  }, [emprestimos, items]);
+
+  /** Bens do item para os chips: livres primeiro, depois os com defeito; os fora ou perdidos por último. */
+  const bensDe = (it: Item) => {
+    const fora = foraPorItem.get(it.id);
+    const lista = bensDoItem(it).map(({ rotulo, p }) => ({
+      rotulo,
+      serie: p.serie,
+      obs: p.obs,
+      fora: fora?.get(chaveTombo(rotulo)),
+      prob: problemaPatrimonio(p.obs),
+    }));
+    const ordem = (b: (typeof lista)[number]) => (b.fora || b.prob === 'perdido' ? 2 : b.prob === 'defeito' ? 1 : 0);
+    return lista.sort((a, b) => ordem(a) - ordem(b));
+  };
 
   const setLinha = (i: number, patch: Partial<Linha>) => setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const trocarLinhas = (novas: Linha[]) => {
+    linhasRef.current = novas;
+    setLinhas(novas);
+  };
+  const avisar = (ok: boolean, t: string, itemId?: number) => {
+    vibrarLeitura(ok);
+    setBip((b) => ({ ok, t, n: (b?.n ?? 0) + 1 }));
+    if (itemId != null) setDestaque((d) => ({ itemId, n: (d?.n ?? 0) + 1 }));
+  };
+
+  /**
+   * Leitura (pistola + Enter, foto ou tombo digitado inteiro): tombo exato → o item com aquele tombo
+   * marcado (já na lista: marca o chip e a quantidade vira o nº de tombos); etiqueta ITEM-n ou QR do
+   * app → o item (já na lista: +1). false = não é código: a busca por texto decide.
+   */
+  const adicionarPorCodigo = (texto: string): boolean => {
+    const r = resolverCodigo(texto, items);
+    if (!r) return false;
+    if (r.inexistente) {
+      avisar(false, r.inexistente === 'item' ? 'Este item não existe mais (foi apagado?)' : `${r.codigo}: etiqueta de local, não de item`);
+      return true;
+    }
+    if (r.local || !r.item) {
+      avisar(false, `Etiqueta de local (${r.local}): leia a etiqueta do item ou o tombo`);
+      return true;
+    }
+    const it = r.item;
+    const atuais = linhasRef.current;
+    const idx = atuais.findIndex((l) => l.itemId === it.id);
+    if (r.tombo) {
+      const k = chaveTombo(r.tombo);
+      const fora = foraPorItem.get(it.id)?.get(k);
+      if (fora) {
+        avisar(false, `Tombo ${r.tombo} já está emprestado (#${fora.id}, ${fora.pessoa})`);
+        return true;
+      }
+      const obs = r.patrimonio?.obs ?? '';
+      if (problemaPatrimonio(obs) === 'perdido') {
+        avisar(false, `Tombo ${r.tombo}: ${obs}`);
+        return true;
+      }
+      if (idx >= 0 && atuais[idx].tombos.some((t) => chaveTombo(t) === k)) {
+        avisar(false, `Tombo ${r.tombo} já está na lista`, it.id);
+        return true;
+      }
+      const tombos = idx >= 0 ? [...atuais[idx].tombos, r.tombo] : [r.tombo];
+      if (tombos.length > it.qty) {
+        avisar(false, `${it.name}: só há ${it.qty} ${it.unit} em condições de uso`, idx >= 0 ? it.id : undefined);
+        return true;
+      }
+      trocarLinhas(
+        idx >= 0
+          ? atuais.map((l, j) => (j === idx ? { ...l, tombos, qtd: String(tombos.length) } : l))
+          : [...atuais, { itemId: it.id, qtd: '1', tombos, tombosLivre: '' }]
+      );
+      const defeito = problemaPatrimonio(obs) === 'defeito';
+      avisar(!defeito, defeito ? `Tombo ${r.tombo} (${it.name}): atenção, "${obs}" no patrimônio` : `Tombo ${r.tombo} · ${it.name}`, it.id);
+      return true;
+    }
+    if (it.qty < 1) {
+      avisar(false, `${it.name}: nenhuma unidade em condições de uso`);
+      return true;
+    }
+    if (idx >= 0) {
+      const n = toCount(atuais[idx].qtd) + 1;
+      if (n > it.qty) {
+        avisar(false, `${it.name}: só há ${it.qty} ${it.unit} em condições de uso`, it.id);
+        return true;
+      }
+      trocarLinhas(atuais.map((l, j) => (j === idx ? { ...l, qtd: String(n) } : l)));
+      avisar(true, `${it.name}: ${n} ${it.unit}`, it.id);
+    } else {
+      trocarLinhas([...atuais, { itemId: it.id, qtd: '1', tombos: [], tombosLivre: '' }]);
+      avisar(true, `${it.name} adicionado`, it.id);
+    }
+    return true;
+  };
+  const adicionarItem = (it: Item) => {
+    trocarLinhas([...linhasRef.current, { itemId: it.id, qtd: '1', tombos: [], tombosLivre: '' }]);
+    setItemBusca('');
+    setBip(null);
+  };
   const dirty = !!pessoa || linhas.length > 0 || !!manual;
 
   const escolherManual = () => {
@@ -471,6 +665,7 @@ export function NovoEmprestimoSheet({
             : `${err.message.split(':')[0]}. Confira acima e, se for o caso, confirme no botão.`
         );
       } else if (err instanceof ApiError) {
+        // tombo já emprestado / inexistente / a mais: a mensagem do servidor diz qual
         setErro(err.message);
       }
     }
@@ -647,29 +842,42 @@ export function NovoEmprestimoSheet({
         {linhas.map((l, i) => {
           const it = itemOf(l.itemId);
           if (!it) return null;
-          const tombosItem = patrimonioLines(it.patrimonios).map((t) => t.split('|')[0].trim()).filter(Boolean);
+          const bens = bensDe(it);
+          const marcado = (b: { rotulo: string }) => l.tombos.some((t) => chaveTombo(t) === chaveTombo(b.rotulo));
+          const marcadosComDefeito = bens.filter((b) => b.prob === 'defeito' && !b.fora && marcado(b));
+          // marcado aqui, mas alguém emprestou nesse meio tempo (a lista foi relida): precisa desmarcar
+          const marcadosFora = bens.filter((b) => b.fora && marcado(b));
+          const pisca = destaque?.itemId === l.itemId ? ` bip-${destaque.n % 2 ? 'a' : 'b'}` : '';
           return (
-            <div key={l.itemId} className="emp-linha">
+            <div key={l.itemId} className={`emp-linha${pisca}`}>
               <ItemThumb item={it} className="row-foto" />
               <div className="emp-linha-info">
                 <div className="emp-linha-nome">{it.name}</div>
                 <div className="emp-linha-sub">{it.qty} {it.unit} em condições de uso{it.location ? ` · ${it.location}` : ''}</div>
-                {tombosItem.length > 0 ? (
+                {bens.length > 0 ? (
                   <div className="tombo-chips" aria-label="Tombos">
-                    {tombosItem.map((t) => {
-                      const on = l.tombos.includes(t);
+                    {bens.map((b) => {
+                      const on = l.tombos.some((t) => chaveTombo(t) === chaveTombo(b.rotulo));
+                      const bloqueado = !on && (!!b.fora || b.prob === 'perdido');
+                      const title = b.fora
+                        ? `Com ${b.fora.pessoa} (empréstimo #${b.fora.id})`
+                        : [b.serie, b.obs].filter(Boolean).join(' · ') || undefined;
                       return (
                         <button
-                          key={t}
+                          key={b.rotulo}
                           type="button"
-                          className={`tombo-chip${on ? ' on' : ''}`}
+                          className={`tombo-chip${on ? ' on' : ''}${b.prob === 'defeito' ? ' def' : ''}${bloqueado ? ' fora' : ''}${on && b.fora ? ' conflito' : ''}`}
                           aria-pressed={on}
+                          disabled={bloqueado}
+                          title={title}
                           onClick={() => {
-                            const tombos = on ? l.tombos.filter((x) => x !== t) : [...l.tombos, t];
+                            const tombos = on ? l.tombos.filter((x) => chaveTombo(x) !== chaveTombo(b.rotulo)) : [...l.tombos, b.rotulo];
                             setLinha(i, { tombos, qtd: String(Math.max(1, tombos.length || toCount(l.qtd))) });
                           }}
                         >
-                          {on && <Icon name="check" size={12} />} {t}
+                          {on ? <Icon name="check" size={12} /> : b.prob === 'defeito' && !bloqueado ? <Icon name="alert" size={12} /> : null}
+                          <span>{b.rotulo}</span>
+                          {(bloqueado || b.fora) && <span className="tombo-chip-q">{b.fora ? `com ${primeiroNome(b.fora.pessoa)}` : 'perdido'}</span>}
                         </button>
                       );
                     })}
@@ -683,6 +891,16 @@ export function NovoEmprestimoSheet({
                     maxLength={300}
                   />
                 )}
+                {marcadosFora.map((b) => (
+                  <div key={b.rotulo} className="field-hint tombo-aviso conflito" role="alert">
+                    <Icon name="alert" size={13} /> Tombo {b.rotulo} já está com {b.fora!.pessoa} (empréstimo #{b.fora!.id}): desmarque para emprestar.
+                  </div>
+                ))}
+                {marcadosComDefeito.map((b) => (
+                  <div key={b.rotulo} className="field-hint warn tombo-aviso" role="note">
+                    <Icon name="alert" size={13} /> Tombo {b.rotulo}: "{b.obs}" no patrimônio — confira antes de entregar.
+                  </div>
+                ))}
               </div>
               <div className="emp-linha-qtd">
                 <Stepper label="" value={l.qtd} onChange={(v) => setLinha(i, { qtd: v })} hint="" />
@@ -694,35 +912,57 @@ export function NovoEmprestimoSheet({
           );
         })}
         <div className="item-add">
-          <label className="search-wrap">
-            <Icon name="plus" />
-            <input
-              className="search-input"
-              value={itemBusca}
-              onChange={(e) => setItemBusca(e.target.value)}
-              placeholder={linhas.length ? 'Adicionar outro item (ex.: carregador)' : 'Buscar item: notebook, projetor, cabo HDMI…'}
-              aria-label="Adicionar item"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && sugestoesItens[0]) {
+          <div className="item-add-row">
+            <label className="search-wrap">
+              <Icon name="plus" />
+              <input
+                ref={itemRef}
+                className="search-input"
+                value={itemBusca}
+                onChange={(e) => setItemBusca(e.target.value)}
+                placeholder={linhas.length ? 'Outro item, tombo ou etiqueta' : 'Item (notebook, cabo HDMI…), tombo ou etiqueta'}
+                aria-label="Adicionar item"
+                autoComplete="off"
+                enterKeyHint="go"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
                   e.preventDefault();
-                  setLinhas((ls) => [...ls, { itemId: sugestoesItens[0].id, qtd: '1', tombos: [], tombosLivre: '' }]);
-                  setItemBusca('');
-                }
-              }}
-            />
-          </label>
-          {sugestoesItens.length > 0 && (
+                  // leitor USB ("pistola"): digita o código e aperta Enter; o campo limpa para a próxima leitura
+                  const v = e.currentTarget.value;
+                  if (!v.trim()) return;
+                  if (adicionarPorCodigo(v)) setItemBusca('');
+                  else if (sugestoesItens[0]) adicionarItem(sugestoesItens[0]);
+                }}
+              />
+            </label>
+            <button type="button" className="icon-btn" onClick={() => setScan(true)} title="Ler código (foto da etiqueta ou do tombo)" aria-label="Ler código do item">
+              <Icon name="scan" />
+            </button>
+          </div>
+          <BipMsg bip={bip} />
+          {(sugestaoTombo || sugestoesItens.length > 0) && (
             <div className="item-sugs">
-              {sugestoesItens.map((it) => (
+              {sugestaoTombo?.item && (
                 <button
-                  key={it.id}
                   type="button"
-                  className="item-sug"
+                  className="item-sug tombo"
                   onClick={() => {
-                    setLinhas((ls) => [...ls, { itemId: it.id, qtd: '1', tombos: [], tombosLivre: '' }]);
-                    setItemBusca('');
+                    if (adicionarPorCodigo(itemBusca)) setItemBusca('');
                   }}
                 >
+                  <Icon name="scan" size={16} />
+                  <span className="item-sug-nome">
+                    {sugestaoTombo.item.name}
+                    <span className={`item-sug-tombo${problemaPatrimonio(sugestaoTombo.patrimonio?.obs ?? '') ? ' def' : ''}`}>
+                      Tombo {sugestaoTombo.tombo}
+                      {problemaPatrimonio(sugestaoTombo.patrimonio?.obs ?? '') ? ` · ${sugestaoTombo.patrimonio?.obs}` : ''}
+                    </span>
+                  </span>
+                  <span className="item-sug-disp">marcar este tombo</span>
+                </button>
+              )}
+              {sugestoesItens.filter((it) => it.id !== sugestaoTombo?.item?.id).map((it) => (
+                <button key={it.id} type="button" className="item-sug" onClick={() => adicionarItem(it)}>
                   <Icon name={categoryIcon(it.category)} size={16} />
                   <span className="item-sug-nome">{it.name}</span>
                   <span className="item-sug-disp">{it.qty} {it.unit} disponíveis</span>
@@ -730,7 +970,7 @@ export function NovoEmprestimoSheet({
               ))}
             </div>
           )}
-          {itemBusca.trim() && sugestoesItens.length === 0 && (
+          {itemBusca.trim() && !sugestaoTombo && sugestoesItens.length === 0 && (
             <div className="field-hint">Nenhum item disponível com "{itemBusca.trim()}" (só aparecem itens com unidades em uso).</div>
           )}
           {repetirAviso && <div className="field-hint warn" role="note">{repetirAviso}</div>}
@@ -749,7 +989,22 @@ export function NovoEmprestimoSheet({
           maxLength={2000}
         />
       </section>
-      {erro && <div className="reg-error" role="alert">{erro}</div>}
+      {erro && <ErroVisivel erro={erro} />}
+      <Exit show={scan}>
+        {scan && (
+          <ScanSheet
+            onResult={(c) => {
+              setScan(false);
+              if (!adicionarPorCodigo(c)) {
+                setItemBusca(c);
+                avisar(false, `"${c}" não é etiqueta nem tombo: veja as sugestões`);
+              }
+              if (temMouse()) itemRef.current?.focus();
+            }}
+            onClose={() => setScan(false)}
+          />
+        )}
+      </Exit>
     </Sheet>
   );
 }
@@ -898,7 +1153,12 @@ export function EmprestimoDetalhe({
               <span className="emp-item-nome">
                 {l.qtd} {l.unidade} · {l.item}
               </span>
-              {l.tombos && <span className="emp-item-sub">Tombos: {l.tombos}</span>}
+              {l.tombos && (
+                <span className="emp-item-sub">
+                  Tombos: {l.tombos}
+                  {l.pendente > 0 && l.tombosDevolvidos && l.tombosFora.length > 0 && <b className="pend">com a pessoa: {l.tombosFora.join(', ')}</b>}
+                </span>
+              )}
               <span className="emp-item-sub">
                 {[
                   l.pendente > 0 && <b key="p" className="pend">{l.pendente} com a pessoa</b>,
@@ -950,36 +1210,221 @@ export function EmprestimoDetalhe({
 
 // ------------------------------------------------------------------ devolução
 
+type EstadoTombo = 'fora' | 'ok' | 'defeito' | 'perdido';
+const OPCOES_TOMBO: [EstadoTombo, string][] = [
+  ['fora', 'Emprestado'],
+  ['ok', 'Bom'],
+  ['defeito', 'Defeito'],
+  ['perdido', 'Perdido'],
+];
+interface DevLinha {
+  /** estado de cada tombo que estava com a pessoa ('fora' = continua emprestado) */
+  tombos: Record<string, EstadoTombo>;
+  /** unidades sem tombo */
+  ok: string;
+  defeito: string;
+  perdido: string;
+}
+
+/**
+ * A linha é devolvida tombo a tombo quando os tombos que estão fora cabem no que falta (empréstimo
+ * antigo com devolução parcial sem dizer qual tombo voltou: só por quantidade).
+ */
+const porTombo = (l: EmprestimoLinha) => l.tombosFora.length > 0 && l.tombosFora.length <= l.pendente;
+/** unidades da linha sem tombo (as com tombo são marcadas uma a uma) */
+const semTombo = (l: EmprestimoLinha) => (porTombo(l) ? l.pendente - l.tombosFora.length : l.pendente);
+
+/** Tudo bom (o atalho de sempre) ou tudo zerado ("Emprestado"), para começar a bipar. */
+function estadoDevolucao(abertas: EmprestimoLinha[], tudoBom: boolean): Record<number, DevLinha> {
+  return Object.fromEntries(
+    abertas.map((l) => [
+      l.id,
+      {
+        tombos: Object.fromEntries((porTombo(l) ? l.tombosFora : []).map((t) => [t, tudoBom ? 'ok' : 'fora'])),
+        ok: String(tudoBom ? semTombo(l) : 0),
+        defeito: '0',
+        perdido: '0',
+      },
+    ])
+  );
+}
+
 export function DevolverSheet({
   emp,
+  items,
+  inicial,
   onSubmit,
   onClose,
 }: {
   emp: Emprestimo;
-  onSubmit: (linhas: { id: number; ok: number; defeito: number; perdido: number }[], obs: string) => Promise<boolean>;
+  items: Item[];
+  /** aberto pelo leitor: só esta linha (e este tombo) vem marcada como boa; o resto, emprestado */
+  inicial?: { linhaId: number; tombo?: string } | null;
+  onSubmit: (linhas: LinhaDevolucao[], obs: string) => Promise<boolean>;
   onClose: () => void;
 }) {
   const abertas = emp.itens.filter((l) => l.pendente > 0);
-  const [v, setV] = useState(() =>
-    Object.fromEntries(abertas.map((l) => [l.id, { ok: String(l.pendente), defeito: '0', perdido: '0' }]))
-  );
+  const [v, setV] = useState<Record<number, DevLinha>>(() => {
+    if (!inicial) return estadoDevolucao(abertas, true);
+    const z = estadoDevolucao(abertas, false);
+    const l = abertas.find((x) => x.id === inicial.linhaId);
+    const d = l && z[l.id];
+    if (l && d) {
+      if (inicial.tombo && inicial.tombo in d.tombos) d.tombos[inicial.tombo] = 'ok';
+      else if (semTombo(l) > 0) d.ok = '1';
+      else if (porTombo(l) && l.tombosFora.length === 1) d.tombos[l.tombosFora[0]] = 'ok';
+    }
+    return z;
+  });
+  const vRef = useRef(v);
+  vRef.current = v;
+  /** 'bipar': começou a ler o que voltou — o que não for lido continua emprestado */
+  const [modo, setModo] = useState<'padrao' | 'bipar'>(inicial ? 'bipar' : 'padrao');
+  const [bipTxt, setBipTxt] = useState('');
+  const [bip, setBip] = useState<Bip | null>(() => {
+    const l = inicial && abertas.find((x) => x.id === inicial.linhaId);
+    if (!l) return null;
+    return { ok: true, t: inicial.tombo ? `Tombo ${inicial.tombo} · ${l.item}: voltou bom` : `${l.item}: 1 voltou bom`, n: 1 };
+  });
+  const [destaque, setDestaque] = useState<{ id: number; n: number } | null>(inicial ? { id: inicial.linhaId, n: 1 } : null);
+  const [scan, setScan] = useState(false);
   const [obs, setObs] = useState('');
   const [erro, setErro] = useState('');
   const [busy, setBusy] = useState(false);
-  const set = (id: number, k: 'ok' | 'defeito' | 'perdido', val: string) => setV((s) => ({ ...s, [id]: { ...s[id], [k]: val } }));
-  const tudoBom = () => setV(Object.fromEntries(abertas.map((l) => [l.id, { ok: String(l.pendente), defeito: '0', perdido: '0' }])));
+  const bipRef = useRef<HTMLInputElement>(null);
+  const linhaRefs = useRef(new Map<number, HTMLDivElement>());
+  useEffect(() => {
+    if (temMouse()) bipRef.current?.focus();
+  }, []);
+  // a linha que recebeu a leitura fica à vista, com um destaque que dura pouco
+  useEffect(() => {
+    if (!destaque) return;
+    linhaRefs.current.get(destaque.id)?.scrollIntoView({ block: 'nearest' });
+    const t = setTimeout(() => setDestaque(null), 1600);
+    return () => clearTimeout(t);
+  }, [destaque]);
+
+  const trocar = (novo: Record<number, DevLinha>) => {
+    vRef.current = novo;
+    setV(novo);
+    setErro('');
+  };
+  const set = (id: number, k: 'ok' | 'defeito' | 'perdido', val: string) => trocar({ ...vRef.current, [id]: { ...vRef.current[id], [k]: val } });
+  const setTombo = (id: number, t: string, e: EstadoTombo) =>
+    trocar({ ...vRef.current, [id]: { ...vRef.current[id], tombos: { ...vRef.current[id].tombos, [t]: e } } });
+  const tudoBom = () => {
+    trocar(estadoDevolucao(abertas, true));
+    setModo('padrao');
+    setBip(null);
+  };
+  const rowsDe = (itemId: number) => parsePatrimonios(items.find((i) => i.id === itemId)?.patrimonios ?? '');
+  const serieDe = (itemId: number, t: string) => acharPatrimonio(rowsDe(itemId), t)?.serie ?? '';
+  const somaSemTombo = (d: DevLinha) => toCount(d.ok) + toCount(d.defeito) + toCount(d.perdido);
+  /** está tudo como "Tudo voltou em ordem" (o botão aparece marcado) */
+  const tudoOk = JSON.stringify(v) === JSON.stringify(estadoDevolucao(abertas, true));
+  const marcadosDe = (d: DevLinha) => Object.values(d.tombos).filter((e) => e !== 'fora').length;
+
+  /**
+   * Leitura do que voltou (pistola + Enter, foto): tombo → aquele tombo, bom, na linha certa; etiqueta
+   * ITEM-n → +1 bom na linha do item. Na primeira leitura, o "tudo voltou" sai: só o lido volta.
+   */
+  const bipar = (texto: string) => {
+    const t = texto.trim();
+    if (!t) return;
+    const avisar = (ok: boolean, msg: string, id?: number) => {
+      vibrarLeitura(ok);
+      setBip((b) => ({ ok, t: msg, n: (b?.n ?? 0) + 1 }));
+      if (id != null) setDestaque((d) => ({ id, n: (d?.n ?? 0) + 1 }));
+    };
+    let base = vRef.current;
+    if (modo === 'padrao') {
+      base = estadoDevolucao(abertas, false);
+      setModo('bipar');
+    }
+    const r = resolverCodigo(t, items);
+    // tombo: a linha onde ele está fora (o bem, não o texto: "SN 8H2L1" = 4522)
+    const lido = r?.tombo ?? (r ? null : t);
+    if (lido) {
+      for (const l of abertas) {
+        if (!porTombo(l) || (r?.item && r.item.id !== l.itemId)) continue;
+        const rows = rowsDe(l.itemId);
+        const k = chaveDoBem(rows, lido);
+        const tb = l.tombosFora.find((x) => chaveDoBem(rows, x) === k);
+        if (!tb) continue;
+        if (modo === 'bipar' && base[l.id].tombos[tb] === 'ok') {
+          avisar(false, `Tombo ${tb} já estava marcado`, l.id);
+        } else {
+          trocar({ ...base, [l.id]: { ...base[l.id], tombos: { ...base[l.id].tombos, [tb]: 'ok' } } });
+          avisar(true, `Tombo ${tb} · ${l.item}: voltou bom`, l.id);
+        }
+        return;
+      }
+    }
+    if (r?.item) {
+      const l = abertas.find((x) => x.itemId === r.item!.id);
+      if (!l) {
+        trocar(base);
+        avisar(false, r.tombo ? `Tombo ${r.tombo} não está neste empréstimo` : `${r.item.name} não está neste empréstimo`);
+        return;
+      }
+      const d = base[l.id];
+      if (r.tombo) {
+        // é deste item, mas este tombo não está entre os que saíram (ou já voltou)
+        const voltou = listaTombos(l.tombosDevolvidos).some((x) => chaveTombo(x) === chaveTombo(r.tombo!));
+        if (!voltou && somaSemTombo(d) < semTombo(l)) {
+          // a linha tem unidade que saiu sem tombo marcado (empréstimo antigo): conta como +1 bom
+          const n = toCount(d.ok) + 1;
+          trocar({ ...base, [l.id]: { ...d, ok: String(n) } });
+          avisar(true, `Tombo ${r.tombo} · ${l.item}: +1 bom (saiu sem tombo marcado)`, l.id);
+          return;
+        }
+        trocar(base);
+        avisar(false, voltou ? `Tombo ${r.tombo} já foi devolvido` : `Tombo ${r.tombo} não saiu neste empréstimo (${l.tombosFora.join(', ') || 'sem tombo'})`, l.id);
+        return;
+      }
+      if (somaSemTombo(d) < semTombo(l)) {
+        const n = toCount(d.ok) + 1;
+        trocar({ ...base, [l.id]: { ...d, ok: String(n) } });
+        avisar(true, `${l.item}: ${n} de ${l.pendente} voltou bom`, l.id);
+        return;
+      }
+      const restantes = Object.entries(d.tombos).filter(([, e]) => e === 'fora').map(([x]) => x);
+      if (restantes.length === 1) {
+        trocar({ ...base, [l.id]: { ...d, tombos: { ...d.tombos, [restantes[0]]: 'ok' } } });
+        avisar(true, `Tombo ${restantes[0]} · ${l.item}: voltou bom`, l.id);
+        return;
+      }
+      trocar(base);
+      avisar(false, restantes.length ? `${l.item}: leia o tombo (${restantes.join(', ')})` : `${l.item}: tudo já marcado`, l.id);
+      return;
+    }
+    trocar(base);
+    avisar(false, `Nada deste empréstimo com "${t}"`);
+  };
 
   const salvar = async () => {
     setErro('');
-    const linhas = abertas.map((l) => ({
-      id: l.id,
-      ok: toCount(v[l.id].ok),
-      defeito: toCount(v[l.id].defeito),
-      perdido: toCount(v[l.id].perdido),
-    }));
-    for (const l of linhas) {
-      const a = abertas.find((x) => x.id === l.id)!;
-      if (l.ok + l.defeito + l.perdido > a.pendente) return setErro(`${a.item}: só faltam ${a.pendente} para devolver.`);
+    const linhas: LinhaDevolucao[] = [];
+    for (const l of abertas) {
+      const d = v[l.id];
+      const st = { ok: toCount(d.ok), defeito: toCount(d.defeito), perdido: toCount(d.perdido) };
+      if (!porTombo(l)) {
+        if (st.ok + st.defeito + st.perdido > l.pendente) return setErro(`${l.item}: só faltam ${l.pendente} para devolver.`);
+        linhas.push({ id: l.id, ...st });
+        continue;
+      }
+      if (st.ok + st.defeito + st.perdido > semTombo(l)) {
+        return setErro(`${l.item}: só ${semTombo(l)} sem tombo — os com tombo são marcados um a um.`);
+      }
+      const tombos: { ok: string[]; defeito: string[]; perdido: string[] } = { ok: [], defeito: [], perdido: [] };
+      for (const [t, e] of Object.entries(d.tombos)) if (e !== 'fora') tombos[e].push(t);
+      linhas.push({
+        id: l.id,
+        ok: st.ok + tombos.ok.length,
+        defeito: st.defeito + tombos.defeito.length,
+        perdido: st.perdido + tombos.perdido.length,
+        tombos,
+      });
     }
     if (!linhas.some((l) => l.ok + l.defeito + l.perdido > 0)) return setErro('Informe o que voltou.');
     if (linhas.some((l) => l.defeito > 0) && !obs.trim()) return setErro('Descreva o defeito na observação (ex.: tela trincada).');
@@ -1004,29 +1449,119 @@ export function DevolverSheet({
         </>
       }
     >
-      <button type="button" className="tudo-bom" onClick={tudoBom}>
+      <div className="bipar-dev">
+        <div className="item-add-row">
+          <label className="search-wrap">
+            <Icon name="undo" />
+            <input
+              ref={bipRef}
+              className="search-input"
+              value={bipTxt}
+              onChange={(e) => setBipTxt(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                bipar(e.currentTarget.value);
+                setBipTxt('');
+              }}
+              placeholder={temMouse() ? 'Bipar o que voltou (tombo ou etiqueta)' : 'Ler tombo ou etiqueta'}
+              aria-label="Bipar o que voltou"
+              autoComplete="off"
+              enterKeyHint="go"
+            />
+          </label>
+          <button type="button" className="icon-btn" onClick={() => setScan(true)} title="Ler código (foto)" aria-label="Ler código do que voltou">
+            <Icon name="scan" />
+          </button>
+        </div>
+        <BipMsg bip={bip} />
+        {modo === 'bipar' && <div className="field-hint">Volta só o que foi lido ou marcado; o resto continua emprestado.</div>}
+      </div>
+      <button type="button" className={`tudo-bom${tudoOk ? ' ativo' : ''}`} aria-pressed={tudoOk} onClick={tudoBom}>
         <Icon name="check" size={16} /> Tudo voltou em ordem
       </button>
       {abertas.map((l) => {
-        const soma = toCount(v[l.id].ok) + toCount(v[l.id].defeito) + toCount(v[l.id].perdido);
+        const d = v[l.id];
+        const soma = somaSemTombo(d) + marcadosDe(d);
+        const comTombo = porTombo(l);
+        const extra = semTombo(l);
+        const pisca = destaque?.id === l.id ? ` bip-${destaque.n % 2 ? 'a' : 'b'}` : '';
         return (
-          <div key={l.id} className="dev-linha">
+          <div
+            key={l.id}
+            className={`dev-linha${pisca}`}
+            ref={(el) => {
+              if (el) linhaRefs.current.set(l.id, el);
+              else linhaRefs.current.delete(l.id);
+            }}
+          >
             <div className="dev-head">
               <b>{l.item}</b>
               <span className={soma > l.pendente ? 'dev-conta over' : 'dev-conta'}>
                 {soma} de {l.pendente} {soma < l.pendente ? `· ${l.pendente - soma} continua emprestado` : ''}
               </span>
             </div>
-            {l.tombos && <div className="field-hint">Tombos: {l.tombos}</div>}
-            <Stepper label="Voltou em bom estado" value={v[l.id].ok} onChange={(x) => set(l.id, 'ok', x)} hint="volta para em uso" />
-            <Stepper label="Voltou com defeito" tone="amber" value={v[l.id].defeito} onChange={(x) => set(l.id, 'defeito', x)} hint="vai para com defeito" />
-            <Stepper label="Não voltou / perdido" tone="neutral" value={v[l.id].perdido} onChange={(x) => set(l.id, 'perdido', x)} hint="sai do estoque" />
+            {comTombo ? (
+              <div className="dev-tombos" role="group" aria-label={`Tombos de ${l.item}`}>
+                {l.tombosFora.map((t) => {
+                  const est = d.tombos[t] ?? 'fora';
+                  const serie = serieDe(l.itemId, t);
+                  return (
+                    <div key={t} className={`dev-tombo st-${est}`}>
+                      <span className="dev-tombo-id">
+                        <b>{t}</b>
+                        {serie && <small>{serie}</small>}
+                      </span>
+                      <div className="seg-tombo" role="radiogroup" aria-label={`Tombo ${t}`}>
+                        {OPCOES_TOMBO.map(([e, label]) => (
+                          <button
+                            key={e}
+                            type="button"
+                            role="radio"
+                            aria-checked={est === e}
+                            className={`seg-tombo-op op-${e}${est === e ? ' active' : ''}`}
+                            onClick={() => setTombo(l.id, t, e)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              l.tombos && <div className="field-hint">Tombos: {l.tombosFora.join(', ') || l.tombos}</div>
+            )}
+            {extra > 0 && (
+              <>
+                {comTombo && <div className="dev-sem-tombo">{extra} sem tombo</div>}
+                <Stepper label="Voltou em bom estado" value={d.ok} onChange={(x) => set(l.id, 'ok', x)} hint="volta para em uso" />
+                <Stepper label="Voltou com defeito" tone="amber" value={d.defeito} onChange={(x) => set(l.id, 'defeito', x)} hint="vai para com defeito" />
+                <Stepper label="Não voltou / perdido" tone="neutral" value={d.perdido} onChange={(x) => set(l.id, 'perdido', x)} hint="sai do estoque" />
+              </>
+            )}
           </div>
         );
       })}
+      {abertas.some((l) => porTombo(l) && Object.values(v[l.id].tombos).some((e) => e === 'defeito' || e === 'perdido')) && (
+        <div className="field-hint dev-nota-pat">O tombo com defeito ou perdido fica anotado nos patrimônios do item.</div>
+      )}
       <label className="field-label">Observação</label>
       <input className="field-input" value={obs} onChange={(e) => { setObs(e.target.value); setErro(''); }} placeholder="Ex.: carregador com mau contato" maxLength={2000} />
-      {erro && <div className="reg-error" role="alert">{erro}</div>}
+      {erro && <ErroVisivel erro={erro} />}
+      <Exit show={scan}>
+        {scan && (
+          <ScanSheet
+            onResult={(c) => {
+              setScan(false);
+              bipar(c);
+              if (temMouse()) bipRef.current?.focus();
+            }}
+            onClose={() => setScan(false)}
+          />
+        )}
+      </Exit>
     </Sheet>
   );
 }
@@ -1299,7 +1834,19 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
 
 // ------------------------------------------------------------------ termo (impressão)
 
-export function TermoPrint({ emp, org, usuario }: { emp: Emprestimo; org: string; usuario: string }) {
+/** "4522 (SN 8H2L1), 4523 (SN 8H2L7)": os tombos da linha com o nº de série do patrimônio, quando há. */
+function tombosComSerie(l: EmprestimoLinha, items: Item[]): string {
+  const rows = parsePatrimonios(items.find((i) => i.id === l.itemId)?.patrimonios ?? '');
+  return listaTombos(l.tombos)
+    .map((t) => {
+      const p = acharPatrimonio(rows, t);
+      const sn = p?.serie && chaveTombo(p.serie) !== chaveTombo(t) ? p.serie : '';
+      return sn ? `${t} (${/^sn\b/i.test(sn) ? sn : `SN ${sn}`})` : t;
+    })
+    .join(', ');
+}
+
+export function TermoPrint({ emp, org, usuario, items = [] }: { emp: Emprestimo; org: string; usuario: string; items?: Item[] }) {
   const p = emp.pessoa;
   return (
     <div className="print-only print-doc termo">
@@ -1351,7 +1898,7 @@ export function TermoPrint({ emp, org, usuario }: { emp: Emprestimo; org: string
               <tr key={l.id}>
                 <td className="num">{l.qtd} {l.unidade}</td>
                 <td>{l.item}</td>
-                <td>{l.tombos || '—'}</td>
+                <td>{l.tombos ? tombosComSerie(l, items) : '—'}</td>
                 <td>Em condições de uso</td>
               </tr>
             ))}

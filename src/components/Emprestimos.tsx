@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Emprestimo, EstadoEmprestimo, PendenciasContagem, Pessoa, TipoPessoa } from '../types';
 import { ESTADO_EMPRESTIMO, TIPO_PESSOA, iniciais, normalizeName, prazoTexto, tipoPessoaLabel } from '../types';
 import { Icon } from './Icons';
@@ -50,10 +50,14 @@ export function SeloPendencia({ p }: { p?: PendenciasContagem | null }) {
 
 /** "2 un Mouse USB · Webcam (tombo 7001)" */
 export function itensResumo(e: Emprestimo, max = 2): string {
-  const partes = e.itens.map((l) => {
-    const q = e.ativo ? l.pendente : l.qtd;
-    return `${q > 1 ? `${q}× ` : ''}${l.item}${l.tombos ? ` (${l.tombos.split('\n')[0]})` : ''}`;
-  });
+  const partes = e.itens
+    .filter((l) => !e.ativo || l.pendente > 0)
+    .map((l) => {
+      const q = e.ativo ? l.pendente : l.qtd;
+      // em aberto: só os tombos que ainda estão com a pessoa
+      const tb = e.ativo ? l.tombosFora?.join(', ') : l.tombos.split('\n')[0];
+      return `${q > 1 ? `${q}× ` : ''}${l.item}${tb ? ` (${tb})` : ''}`;
+    });
   const vis = partes.slice(0, max).join(' · ');
   return partes.length > max ? `${vis} · +${partes.length - max}` : vis;
 }
@@ -200,6 +204,9 @@ export function EmprestimosView({
   onDevolver,
   onCobrar,
   onPessoa,
+  onCodigo,
+  onScan,
+  filtro,
 }: {
   emprestimos: Emprestimo[];
   loaded: boolean;
@@ -210,6 +217,18 @@ export function EmprestimosView({
   onCobrar: (lista: Emprestimo[]) => void;
   /** histórico da pessoa (toque no avatar ou, no computador, no nome) */
   onPessoa: (pessoaId: number) => void;
+  /**
+   * Enter na busca (o leitor USB digita o código e aperta Enter): tombo ou etiqueta de um empréstimo em
+   * aberto abre a devolução. false = não era código: o texto fica como filtro.
+   */
+  onCodigo: (texto: string) => boolean;
+  /** Ler código por foto */
+  onScan: () => void;
+  /**
+   * filtro pedido pelo leitor (vários empréstimos com o mesmo item; '' limpa a busca); n muda a cada
+   * pedido; focar: a busca volta a ter o foco (computador), pronta para a próxima leitura
+   */
+  filtro: { texto: string; n: number; focar?: boolean };
 }) {
   const perm = usePerm();
   const [aba, setAba] = useState<Aba>('abertos');
@@ -217,6 +236,27 @@ export function EmprestimosView({
   const [tipo, setTipo] = useState<TipoPessoa | 'todos'>('todos');
   /** dia escolhido na agenda (chave yyyy-mm-dd ou 'depois') */
   const [dia, setDia] = useState<string | null>(null);
+  const buscaRef = useRef<HTMLInputElement>(null);
+  /** o filtro do leitor fica selecionado: a próxima leitura da pistola o substitui (não emenda no texto) */
+  const selecionar = useRef(false);
+  useEffect(() => {
+    if (!filtro.n) return;
+    setBusca(filtro.texto);
+    if (filtro.texto) {
+      setAba('abertos');
+      setDia(null);
+      setTipo('todos');
+      selecionar.current = document.activeElement === buscaRef.current;
+    }
+    if (filtro.focar && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+      requestAnimationFrame(() => buscaRef.current?.focus());
+    }
+  }, [filtro]);
+  useLayoutEffect(() => {
+    if (!selecionar.current) return;
+    selecionar.current = false;
+    buscaRef.current?.select();
+  }, [busca]);
 
   const cont = useMemo(() => {
     const c: Record<Aba, number> = { abertos: 0, atrasados: 0, hoje: 0, devolvidos: 0, todos: emprestimos.length };
@@ -269,14 +309,22 @@ export function EmprestimosView({
           <label className="search-wrap">
             <Icon name="search" />
             <input
+              ref={buscaRef}
               className="search-input"
               type="search"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar pessoa, turma, item, tombo…"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && onCodigo(e.currentTarget.value)) e.preventDefault();
+              }}
+              placeholder={isMobile ? 'Buscar pessoa, item, tombo…' : 'Buscar pessoa, turma, item ou bipe o tombo para devolver'}
               aria-label="Buscar empréstimos"
+              enterKeyHint="search"
             />
           </label>
+          <button type="button" className="icon-btn" onClick={onScan} title="Ler código para devolver (foto da etiqueta ou do tombo)" aria-label="Ler código">
+            <Icon name="scan" />
+          </button>
           <select className="category-select" value={tipo} onChange={(e) => setTipo(e.target.value as TipoPessoa | 'todos')} aria-label="Tipo de pessoa">
             <option value="todos">Todas as pessoas</option>
             {TIPO_PESSOA.map((t) => (

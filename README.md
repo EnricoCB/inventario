@@ -285,7 +285,8 @@ soma de novo. Os valores anteriores ficam guardados no histórico e aparecem na 
 5. **Computadores e monitores:** um item por modelo (ex.: `Desktop Dell OptiPlex 3080 — i5/8GB/SSD 256`)
    e, em **Patrimônios**, uma linha por bem: `TOMBO | SN série | observação`
    (ex.: `4521 | SN 8H2K9 | defeito: não liga`). O app avisa quando o número de tombos não bate
-   com a quantidade ou quando um tombo aparece em dois itens.
+   com a quantidade (a linha com "perdido"/"extraviado" na observação não conta) ou quando um tombo
+   aparece em dois itens.
 6. **Acompanhe** em *Andamento* (por categoria, local e pessoa). Errou um registro? Abra o item e
    use **Alterar situação** para corrigir os números.
 7. **Encerre:** **Encerrar** mostra o resumo; ao confirmar, o resumo e a planilha `.xlsx` ficam
@@ -325,8 +326,8 @@ Menu **Empréstimos** (no celular, a segunda aba; o botão do meio vira **Empres
    mostra só professores do AD, ou digite o nome de quem não está no AD. Também dá para vincular,
    trocar ou tirar depois, no detalhe do empréstimo. O(a) responsável aparece no termo (com linha
    de assinatura), na lista, na planilha e recebe **cópia** dos e-mails de cobrança.
-3. Escolha os itens (quantidade e, se quiser, os tombos que saíram), o **prazo** (Hoje, Amanhã,
-   3 dias, 1 semana, 15 dias, 30 dias ou uma data) e a finalidade.
+3. Escolha os itens (quantidade e os tombos que saíram — dá para **bipar**, veja abaixo), o **prazo**
+   (Hoje, Amanhã, 3 dias, 1 semana, 15 dias, 30 dias ou uma data) e a finalidade.
 4. Imprima o **termo de responsabilidade** (botão *Termo*) para a pessoa assinar.
 
 O que sai fica na coluna **Emprestado** do item (não some do estoque: o total continua contando) e
@@ -335,13 +336,46 @@ por tombo): as quantidades somam. Estados: **Em dia**, **Vence hoje**, **Atrasad
 (com quantos dias), **Devolvido**, **Devolvido com ocorrência** e **Cancelado**.
 
 - **Registrar devolução:** por item, quanto voltou **bom**, **com defeito** (vai para *com defeito*)
-  ou **não voltou / perdido** (sai do estoque). Aceita devolução parcial; com defeito, pede a
+  ou **não voltou / perdido** (sai do estoque). Item com tombo é marcado **tombo a tombo**
+  (Emprestado / Bom / Defeito / Perdido). Aceita devolução parcial; com defeito, pede a
   observação. Atalho **Tudo voltou em ordem**.
 - **Renovar** muda o prazo; **Cancelar** (registrado por engano) devolve tudo ao estoque.
 - **Cobrar:** e-mail para a pessoa, ou **Cobrar atrasados** (um e-mail com todos em cópia oculta).
   Estudante sem e-mail com professor(a) responsável: o botão vira **E-mail ao(à) professor(a)**.
   A cobrança e as anotações ficam no histórico do empréstimo.
 - A planilha ganha a aba **Empréstimos** e a coluna **Emprestado** no Resumo e no Inventário.
+
+### Bipar no empréstimo e na devolução (leitor USB ou foto)
+
+O leitor USB tipo "pistola" digita o código e aperta Enter no campo que estiver com o cursor. No
+celular, o botão com o ícone de código de barras ao lado do campo **fotografa** a etiqueta ou o tombo
+(ou deixa digitar). Vale a etiqueta do app (`ITEM-12` ou o QR) e o **tombo** ou o **nº de série**
+inteiro que está em Patrimônios (`4522`, `SN 8H2L1` ou `8H2L1`).
+
+- **Novo empréstimo**, campo *Adicionar item*: o tombo lido entra com aquele tombo marcado (se o item
+  já está na lista, marca o tombo e a quantidade vira o nº de tombos); a etiqueta do item soma +1. O
+  campo limpa e continua pronto para a próxima leitura, a linha pisca e o celular vibra. Digitar o nome
+  (notebook, cabo…) continua funcionando.
+- **Tombos de cada item:** o que já está emprestado aparece riscado, "com Mariana", e não dá para
+  marcar; o que tem defeito anotado em Patrimônios ("defeito: não liga", "tela trincada"…) aparece em
+  âmbar, com o aviso ao marcar; o perdido fica travado. O **servidor recusa** o mesmo tombo para duas
+  pessoas ("Tombo 5110 já está emprestado (#1, Mariana Costa)"), tombo que não está nos patrimônios do
+  item e mais tombos que a quantidade.
+- **Registrar devolução**, campo *Bipar o que voltou*: na primeira leitura, sai o "tudo voltou" e
+  volta só o que for lido — o tombo, como **Bom**, na linha certa; a etiqueta do item, +1 bom. O resto
+  continua emprestado. Ajuste o estado de cada tombo se precisar.
+- **Tela Empréstimos**: bipe na busca (ou use **Ler código**). Se o tombo/item está em **um**
+  empréstimo em aberto, abre a devolução dele já marcado como bom; em **vários**, a lista filtra
+  ("3 empréstimos com Mouse USB — escolha"); em nenhum, avisa ("Nenhum empréstimo em aberto com 4522").
+  Depois de confirmar (ou fechar), a busca volta a ter o cursor para o próximo da fila.
+- **Defeito ou perda de um tombo** ficam anotados em Patrimônios do item, no mesmo formato
+  (`4522 | SN 8H2L1 | defeito na devolução #12 em 09/12: tela trincada` ou
+  `… | perdido no empréstimo #12 em 09/12`): o patrimônio sabe qual bem e o chip deixa de oferecer o
+  perdido.
+- O **termo** lista os tombos com o nº de série; a planilha (aba Empréstimos) ganha a coluna
+  **Tombos devolvidos**; "com quem está" (no detalhe do item) mostra só os tombos que ainda estão fora.
+- **Empréstimos de antes desta versão** continuam valendo: devolvido por inteiro não tem tombo fora;
+  devolvido em parte (sem dizer qual tombo voltou) segura os tombos daquela linha até fechar.
 
 ### Quem deve algo: aviso ao emprestar e histórico da pessoa
 
@@ -421,8 +455,10 @@ Também dá para configurar por variáveis de ambiente (têm prioridade sobre a 
 - **Seleção e ações em lote:** botão **Selecionar** (ou segure o dedo num item, no celular) → mudar
   local, mudar categoria, marcar para reposição, mandar para descarte ou imprimir etiquetas
 - **Ler código:** botão com o ícone de código de barras ao lado da busca → **fotografe** o código de
-  barras, o QR ou o nº de série (ou digite). Acha o item pelos patrimônios. É foto e não câmera ao
-  vivo porque o navegador só libera a câmera ao vivo em HTTPS, e o app roda em `http://IP` na rede
+  barras, o QR ou o nº de série (ou digite). No Estoque acha o item pelos patrimônios; em Empréstimos,
+  o empréstimo para devolver (veja [Bipar](#bipar-no-empréstimo-e-na-devolução-leitor-usb-ou-foto)).
+  É foto e não câmera ao vivo porque o navegador só libera a câmera ao vivo em HTTPS, e o app roda em
+  `http://IP` na rede
 - **Etiquetas com QR e/ou código de barras:** em Relatórios (**Etiquetas**), no detalhe do item
   (**Etiqueta**) ou na seleção. Escolha **QR**, **Barras** (Code 128) ou **QR + barras**. O código de
   barras traz `ITEM-<nº>` (itens) ou `LOCAL-<NOME SEM ACENTO>` (locais) e é lido por leitor USB tipo
