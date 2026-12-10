@@ -433,7 +433,8 @@ export function NovoEmprestimoSheet({
   });
   const [responsavel, setResponsavel] = useState<Partial<Pessoa> | null>(null);
   const [itemBusca, setItemBusca] = useState('');
-  const [prazo, setPrazo] = useState(() => hoje0() + 7 * DIA);
+  // padrão: devolver hoje (a maioria dos empréstimos volta no mesmo dia)
+  const [prazo, setPrazo] = useState(() => hoje0());
   const [finalidade, setFinalidade] = useState('');
   const [erro, setErro] = useState('');
   const [busy, setBusy] = useState(false);
