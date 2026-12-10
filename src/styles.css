@@ -3470,3 +3470,52 @@ button, a.btn-link, .pill, .tab {
 @media (max-width: 699px) { .rb-ver-todos { height: 44px; } }
 /* campo com erro e com o foco: a borda continua vermelha (o anel verde do foco não disfarça o erro) */
 .field-input.invalid:focus { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }
+
+/* ===== Menu lateral recolhível (computador) — faixa só de ícones, como Dub, Midday, Mixpanel ===== */
+@media (min-width: 1000px) {
+  .app { transition: grid-template-columns .2s ease; }
+  html.menu-recolhido .app { grid-template-columns: 64px minmax(0, 1fr); }
+}
+.menu-toggle {
+  display: flex; align-items: center; gap: 10px;
+  height: 32px; padding: 0 10px; margin: -6px 0 8px;
+  border: none; border-radius: 5px; background: none;
+  color: var(--text-3); font-size: 12.5px; text-align: left;
+}
+.menu-toggle:hover { background: var(--hover); color: var(--text); }
+.sidebar.recolhido { padding-left: 10px; padding-right: 10px; overflow: visible; }
+.sidebar.recolhido .brand { margin: 0 -10px 14px; padding: 16px 0; justify-content: center; }
+.sidebar.recolhido .brand-text,
+.sidebar.recolhido .menu-toggle-txt,
+.sidebar.recolhido .cta-txt,
+.sidebar.recolhido .tab-label,
+.sidebar.recolhido .side-user-name,
+.sidebar.recolhido .side-user > .icon,
+.sidebar.recolhido .sidebar-perfil span { display: none; }
+.sidebar.recolhido .menu-toggle { justify-content: center; padding: 0; }
+.sidebar.recolhido .sidebar-cta { width: 44px; height: 40px; padding: 0; margin-left: auto; margin-right: auto; }
+.sidebar.recolhido .sidebar-perfil { justify-content: center; padding: 8px 0; }
+.sidebar.recolhido .side-nav .tab { position: relative; justify-content: center; padding: 0; border-radius: 5px; border-left-width: 0; }
+.sidebar.recolhido .side-nav .tab.active { box-shadow: inset 3px 0 0 var(--brand); }
+/* contadores viram selo no canto do ícone */
+.sidebar.recolhido .tab-count {
+  position: absolute; top: 2px; right: 4px;
+  min-width: 17px; padding: 0 4px; font-size: 10px; line-height: 15px; text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.sidebar.recolhido .tab-dot { position: absolute; top: 7px; right: 10px; }
+.sidebar.recolhido .side-user { justify-content: center; padding: 0; }
+
+/* ===== Detalhe de registro (empréstimo, pessoa): painel à direita no computador, como o do item ===== */
+@media (min-width: 700px) {
+  .sheet-backdrop.lado { justify-content: flex-end; align-items: stretch; padding: 0; backdrop-filter: none; }
+  .sheet.lado, .sheet.lado.wide {
+    width: min(540px, 100vw); height: 100vh; height: 100dvh; max-height: none;
+    border-radius: 0; border-width: 0 0 0 1px;
+    background: var(--drawer-bg);
+    animation: drawerIn .24s cubic-bezier(.2, .8, .2, 1);
+  }
+  .sheet-backdrop.lado.closing .sheet { animation: drawerOut .18s ease-in forwards; }
+  .sheet.lado .sheet-head { padding: 16px 18px 14px; }
+  .sheet.lado .sheet-title { font-size: 16px; }
+}

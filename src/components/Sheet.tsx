@@ -14,6 +14,8 @@ interface Props {
   children: ReactNode;
   /** sheet aberto fora do controle do App (filtros, lote, leitor): o próprio Esc fecha */
   escClose?: boolean;
+  /** detalhe de um registro: no desktop abre como painel à direita (como o do item), não no meio */
+  lado?: boolean;
 }
 
 // ---- Esc com sheets empilhados ----
@@ -97,8 +99,8 @@ function useKeyboardInset() {
   }, []);
 }
 
-/** Bottom sheet no celular (< 700px), modal centralizado no desktop. */
-export function Sheet({ title, sub, onClose, dirty, wide, footer, children, escClose }: Props) {
+/** Bottom sheet no celular (< 700px); no desktop, modal centralizado ou painel à direita (lado). */
+export function Sheet({ title, sub, onClose, dirty, wide, footer, children, escClose, lado }: Props) {
   useKeyboardInset();
   const closing = useClosing();
   // onClose num ref: o sheet entra na pilha uma vez (ao abrir), sem re-registrar a cada render
@@ -113,12 +115,12 @@ export function Sheet({ title, sub, onClose, dirty, wide, footer, children, escC
   // portal no <body>: um ancestral animado (transform) não pode "prender" o position: fixed do sheet
   return createPortal(
     <div
-      className={`sheet-backdrop screen-only${closing ? ' closing' : ''}`}
+      className={`sheet-backdrop screen-only${lado ? ' lado' : ''}${closing ? ' closing' : ''}`}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !dirty) onClose();
       }}
     >
-      <div className={`sheet${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} style={swipe.style}>
+      <div className={`sheet${wide ? ' wide' : ''}${lado ? ' lado' : ''}`} role="dialog" aria-modal="true" aria-label={title} style={swipe.style}>
         <div className="sheet-grab-zone" {...swipe.handlers}>
           <div className="sheet-grab" aria-hidden="true" />
         </div>

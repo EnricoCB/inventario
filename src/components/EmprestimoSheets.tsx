@@ -1358,6 +1358,7 @@ export function EmprestimoDetalhe({
       sub={<EstadoPill e={emp} />}
       onClose={onClose}
       wide
+      lado
       escClose
       footer={
         <>

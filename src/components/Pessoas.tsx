@@ -472,7 +472,7 @@ export function PessoaSheet({
   );
   if (!hist || hist.pessoa.id !== pessoaId) {
     return (
-      <Sheet title="Pessoa" onClose={onClose} escClose wide footer={fechar}>
+      <Sheet title="Pessoa" onClose={onClose} escClose wide lado footer={fechar}>
         {erro ? <div className="reg-error" role="alert">{erro}</div> : <div className="lev-empty">Carregando…</div>}
       </Sheet>
     );
@@ -492,6 +492,7 @@ export function PessoaSheet({
       onClose={onClose}
       escClose
       wide
+      lado
       footer={
         <>
           {fechar}

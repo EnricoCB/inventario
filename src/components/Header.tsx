@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { User } from '../types';
 import { LogoMark } from './Logo';
 import { Icon } from './Icons';
@@ -105,6 +105,42 @@ export function Header(p: Props) {
     });
   };
 
+  // menu lateral recolhível (computador): lembra a escolha; sem escolha, recolhe em telas estreitas
+  const [recolhido, setRecolhido] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('estoque.menuRecolhido');
+      if (v === '1' || v === '0') return v === '1';
+    } catch {
+      /* sem armazenamento: usa a largura */
+    }
+    return window.innerWidth < 1280;
+  });
+  const alternarMenu = () =>
+    setRecolhido((r) => {
+      try {
+        localStorage.setItem('estoque.menuRecolhido', r ? '0' : '1');
+      } catch {
+        /* ok */
+      }
+      return !r;
+    });
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('menu-recolhido', recolhido);
+  }, [recolhido]);
+  // Ctrl+B (ou ⌘B) recolhe/abre o menu, fora de campos de texto
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'b' || e.altKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (window.innerWidth < 1000) return;
+      e.preventDefault();
+      alternarMenu();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const initials = initialsOf(p.user.name);
   const podeRegistrar = perm.pode('estoque.registrar');
   const podeEmprestar = perm.pode('emprestimo.criar');
@@ -115,6 +151,7 @@ export function Header(p: Props) {
       type="button"
       className={`tab${p.view === v ? ' active' : ''}`}
       aria-current={p.view === v ? 'page' : undefined}
+      title={recolhido ? label : undefined}
       onClick={() => p.onView(v)}
     >
       <Icon name={icon} />
@@ -126,7 +163,7 @@ export function Header(p: Props) {
   return (
     <>
       {/* computador */}
-      <aside className="sidebar">
+      <aside className={`sidebar${recolhido ? ' recolhido' : ''}`}>
         <div className="brand">
           <LogoMark size={34} />
           <div className="brand-text">
@@ -134,16 +171,27 @@ export function Header(p: Props) {
             <div className="brand-org">{p.orgName || 'Setor de TI'}</div>
           </div>
         </div>
+        <button
+          type="button"
+          className="menu-toggle"
+          onClick={alternarMenu}
+          aria-expanded={!recolhido}
+          aria-label={recolhido ? 'Abrir menu' : 'Recolher menu'}
+          title={`${recolhido ? 'Abrir menu' : 'Recolher menu'} (Ctrl+B)`}
+        >
+          <Icon name="panel" size={16} />
+          <span className="menu-toggle-txt">Recolher menu</span>
+        </button>
         {p.view === 'emprestimos' ? (
           podeEmprestar && (
-            <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo}>
-              <Icon name="plus" /> Novo empréstimo
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo} title={recolhido ? 'Novo empréstimo' : undefined}>
+              <Icon name="plus" /> <span className="cta-txt">Novo empréstimo</span>
             </button>
           )
         ) : (
           podeRegistrar && (
-            <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar}>
-              <Icon name="plus" /> Registrar item
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar} title={recolhido ? 'Registrar item' : undefined}>
+              <Icon name="plus" /> <span className="cta-txt">Registrar item</span>
             </button>
           )
         )}
