@@ -1,0 +1,37 @@
+# Estoque TI instalado pelo pacote offline (scripts/linux/offline): app em /opt/estoque/app,
+# Node em /opt/estoque/node, dados em /var/lib/estoque. O instalar.sh copia este arquivo a cada
+# atualização: NÃO edite aqui na VM.
+#
+# Variáveis desta máquina (BACKUP_DIR, AD_*, PORT…): /etc/default/estoque, uma por linha, e
+#   sudo systemctl restart estoque
+# Ver: systemctl status estoque · journalctl -u estoque -f · /var/lib/estoque/logs/
+
+[Unit]
+Description=Estoque TI (controle de estoque do setor de TI)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=estoque
+Group=estoque
+WorkingDirectory=/opt/estoque/app
+Environment=NODE_ENV=production
+Environment=PORT=3001
+Environment=DATA_DIR=/var/lib/estoque
+EnvironmentFile=-/etc/default/estoque
+ExecStart=/opt/estoque/node/bin/node server/index.js
+Restart=always
+RestartSec=5
+# ao parar, o app fecha as conexões e consolida o banco (WAL) antes de sair
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# Endurecimento leve: /usr, /boot e /etc só leitura (BACKUP_DIR pode ficar em /mnt, /srv…)
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

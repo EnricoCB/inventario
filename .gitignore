@@ -13,3 +13,4 @@ data/logs/
 data/backups/
 data/vocab.json
 scripts/windows/config.cmd
+scripts/linux/offline/saida/

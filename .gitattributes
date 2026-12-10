@@ -1,3 +1,7 @@
 # scripts do Windows com CRLF (o cmd.exe se perde em "goto" com arquivo só LF)
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# scripts do Linux com LF (o bash não aceita CRLF)
+*.sh text eol=lf
+*.service text eol=lf
