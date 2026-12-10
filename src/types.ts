@@ -709,6 +709,9 @@ export interface EmprestimoLinha {
   tombosDevolvidos: string;
   /** tombos que ainda estão com a pessoa */
   tombosFora: string[];
+  /** dos devolvidos, os que voltaram com defeito / os perdidos (quando se sabe qual) */
+  tombosDefeito?: string;
+  tombosPerdidos?: string;
   ok: number;
   defeito: number;
   perdido: number;
@@ -739,6 +742,8 @@ export interface Emprestimo {
   finalidade: string;
   /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */
   kitNome: string;
+  /** ids dos kits usados (a etiqueta KIT-n acha o empréstimo mesmo com o kit renomeado); [] nos antigos */
+  kitIds: number[];
   saiuEm: number;
   prazo: number;
   criadoPor: string;

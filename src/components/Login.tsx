@@ -1,5 +1,5 @@
 import { LogoMark } from './Logo';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { AvisoSenha, PerfilInfo, User } from '../types';
 import { MIN_PASSWORD } from '../types';
@@ -22,7 +22,17 @@ export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
   const [password, setPassword] = useState('');
   const [codigo, setCodigo] = useState('');
   const [error, setError] = useState('');
+  /** erro do código de configuração: aparece logo abaixo dele, com o campo marcado */
+  const [erroCodigo, setErroCodigo] = useState('');
   const [busy, setBusy] = useState(false);
+  const codigoRef = useRef<HTMLInputElement>(null);
+  const marcarCodigo = (msg: string) => {
+    setErroCodigo(msg);
+    requestAnimationFrame(() => {
+      codigoRef.current?.focus();
+      codigoRef.current?.select();
+    });
+  };
   const pedeCodigo = firstAccess && !!precisaCodigo;
   const enderecoLocal = `http://localhost${window.location.port ? `:${window.location.port}` : ''}`;
 
@@ -30,12 +40,13 @@ export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
     e.preventDefault();
     if (busy) return;
     setError('');
+    setErroCodigo('');
     if (firstAccess && password.length < MIN_PASSWORD) {
       setError(`A senha deve ter pelo menos ${MIN_PASSWORD} caracteres`);
       return;
     }
     if (pedeCodigo && codigo.replace(/\D/g, '').length !== 6) {
-      setError('Digite o código de 6 dígitos que aparece na janela do servidor');
+      marcarCodigo('Digite o código de 6 dígitos (veja abaixo onde ele aparece).');
       return;
     }
     setBusy(true);
@@ -48,7 +59,9 @@ export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
         onLogin(user, avisoSenha, perfis ?? []);
       }
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'cadastro_fechado') {
+      if (err instanceof ApiError && err.code === 'codigo_invalido') {
+        marcarCodigo(err.message);
+      } else if (err instanceof ApiError && err.code === 'cadastro_fechado') {
         // alguém criou o primeiro acesso enquanto esta tela estava aberta
         setFirstAccess(false);
         setError('Já existe um usuário cadastrado. Entre com o seu nome e senha.');
@@ -81,20 +94,32 @@ export function Login({ hasUsers, precisaCodigo, onLogin }: Props) {
             <div>
               <label className="field-label" htmlFor="login-codigo">Código de configuração</label>
               <input
+                ref={codigoRef}
                 id="login-codigo"
                 autoFocus
-                className="field-input mono login-codigo"
+                className={`field-input mono login-codigo${erroCodigo ? ' invalid' : ''}`}
                 value={codigo}
-                onChange={(e) => setCodigo(e.target.value.replace(/[^\d ]/g, '').slice(0, 7))}
+                onChange={(e) => {
+                  setCodigo(e.target.value.replace(/[^\d ]/g, '').slice(0, 7));
+                  setErroCodigo('');
+                }}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 placeholder="000000"
-                aria-describedby="login-codigo-hint"
+                aria-invalid={erroCodigo ? true : undefined}
+                aria-describedby={erroCodigo ? 'login-codigo-erro login-codigo-hint' : 'login-codigo-hint'}
               />
+              {erroCodigo && (
+                <div className="field-hint err" id="login-codigo-erro" role="alert">
+                  {erroCodigo}
+                </div>
+              )}
               <div className="field-hint" id="login-codigo-hint">
                 Por segurança, a primeira conta criada de outro aparelho pede este código de 6 dígitos. Ele aparece
-                na janela do servidor (onde o app foi iniciado), logo abaixo de “Estoque TI — API em…”. Na própria
-                máquina do servidor, em <span className="mono">{enderecoLocal}</span>, não precisa.
+                na janela do servidor (onde o app foi iniciado), logo abaixo de “Estoque TI — API em…”, e também no
+                registro <span className="mono">data/logs/servidor-AAAA-MM.log</span> (no Linux:{' '}
+                <span className="mono">journalctl -u estoque | grep Código</span>). Na própria máquina do servidor, em{' '}
+                <span className="mono">{enderecoLocal}</span>, não precisa.
               </div>
             </div>
           )}

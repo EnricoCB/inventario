@@ -259,7 +259,11 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
             )}
           </div>
         )}
-        {eu && <span className="member-hint">Sua senha: “Trocar minha senha”. Perfil e acesso: outro administrador muda.</span>}
+        {eu && (
+          <span className="member-hint">
+            Sua senha: “Trocar minha senha”. Perfil e acesso: {admin ? 'outro administrador muda' : 'um administrador muda'}.
+          </span>
+        )}
         {resetId === m.id && (
           <div className="member-reset">
             <label className="field-label" htmlFor={`reset-${m.id}`}>

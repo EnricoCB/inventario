@@ -9,7 +9,8 @@ import './tz.js'; // primeiro: fixa o fuso antes de qualquer data
 import './log.js'; // o que o seed fizer fica também no log do servidor
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, FOTOS_DIR, fecharBanco } from './db.js';
+import Database from 'better-sqlite3';
+import { db, FOTOS_DIR, fecharBanco, tirarSegredos } from './db.js';
 import { BACKUPS_DIR } from './paths.js';
 
 const force = process.argv.includes('--force');
@@ -44,6 +45,13 @@ function backupAntesDoSeed() {
   fs.mkdirSync(BACKUPS_DIR, { recursive: true });
   const arquivo = path.join(BACKUPS_DIR, `${base}.db`);
   db.prepare('VACUUM INTO ?').run(arquivo);
+  // a cópia não leva sessões nem a senha do AD (veja tirarSegredos)
+  const copia = new Database(arquivo);
+  try {
+    tirarSegredos(copia);
+  } finally {
+    copia.close();
+  }
   const fotos = path.join(BACKUPS_DIR, `${base}-fotos`);
   const nFotos = fs.existsSync(FOTOS_DIR) ? fs.readdirSync(FOTOS_DIR).length : 0;
   if (nFotos) fs.cpSync(FOTOS_DIR, fotos, { recursive: true });

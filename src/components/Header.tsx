@@ -227,12 +227,13 @@ export function Header(p: Props) {
             </div>
             {(
               [
-                // a lista da equipe todos veem (só o administrador muda); o resto aparece para quem pode usar
+                // a lista da equipe e os kits todos veem (só quem pode muda); o resto aparece para quem pode usar
                 ['Membros da equipe', p.onMembros, 'users', true],
                 ['Trocar minha senha', p.onTrocarSenha, 'key', true],
                 ['Nome do setor', p.onNomeSetor, 'tag', perm.pode('setor.renomear')],
                 ['Active Directory', p.onAd, 'settings', perm.pode('ad.configurar')],
-                ['Kits de empréstimo', p.onKits, 'kit', perm.pode('emprestimo.criar') || perm.pode('kits.gerenciar')],
+                // ver os kits é livre (Só consulta também; no celular não há outro caminho até eles)
+                ['Kits de empréstimo', p.onKits, 'kit', true],
                 ['Regras de empréstimo', p.onRegras, 'shield', perm.pode('emprestimo.regras')],
                 ['Backup', p.onBackup, 'server', perm.pode('backup.ver')],
               ] as const

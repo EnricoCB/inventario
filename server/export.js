@@ -120,7 +120,7 @@ export function collectPlanilha({ levId = null, emitidoPor = '', now = Date.now(
   // empréstimos: na posição atual, todos (histórico); no levantamento, só os que estão fora agora
   const emprestimos = listarEmprestimos().filter((e) => !lev || e.ativo);
   // levantamento com relação de bens importada: a conferência do momento (fica no retrato do encerramento)
-  const conferencia = lev ? conferenciaParaPlanilha() : null;
+  const conferencia = lev ? conferenciaParaPlanilha(lev.id) : null;
   return { orgName: orgName(), now, emitidoPor, lev, items, warns, notes, registros, antesContado, emprestimos, conferencia };
 }
 
@@ -562,7 +562,6 @@ function sheetEmprestimos(wb, data) {
     { header: 'Item', key: 'item', width: 30, wrap: true },
     { header: 'Qtde', key: 'qtd', width: 7 },
     { header: 'Tombos', key: 'tombos', width: 22, wrap: true },
-    { header: 'Tombos devolvidos', key: 'tombosDev', width: 22, wrap: true },
     { header: 'Voltou bom', key: 'ok', width: 8 },
     { header: 'Voltou c/ defeito', key: 'defeito', width: 9 },
     { header: 'Perdido', key: 'perdido', width: 8 },
@@ -572,7 +571,8 @@ function sheetEmprestimos(wb, data) {
     { header: 'Devolvido em', key: 'fechado', width: 16, date: true },
     { header: 'Finalidade', key: 'finalidade', width: 28, wrap: true },
     { header: 'Registrado por', key: 'por', width: 14 },
-    // no fim: as colunas que já existiam não mudam de lugar (fórmulas e conferências feitas na planilha)
+    // no fim: as colunas que já existiam (A até U) não mudam de lugar (fórmulas e conferências feitas na planilha)
+    { header: 'Tombos devolvidos', key: 'tombosDev', width: 22, wrap: true },
     { header: 'Kit', key: 'kit', width: 18, wrap: true },
   ]);
   for (const e of data.emprestimos) {

@@ -225,7 +225,7 @@ export function explicarErroAd(err) {
 // "Salvar e testar" (testarAD) ignora o disjuntor.
 
 export const DISJUNTOR_MS = 60 * 1000;
-let disjuntor = null; // { tipo: 'conexao' | 'credencial', ate, assinatura, mensagem }
+let disjuntor = null; // { tipo: 'conexao' | 'credencial', ate, assinatura, mensagem, tecnico, em }
 
 /** o que identifica a configuração: mudou qualquer um destes, o bloqueio por credencial cai */
 const assinatura = () => {
@@ -256,16 +256,32 @@ const AVISO_SEM_RESPOSTA = 'AD sem resposta — tentando de novo em 1 min; dá p
 function anotarFalha(err) {
   if (ehCredencial(err)) {
     const novo = !disjuntor || disjuntor.tipo !== 'credencial';
-    disjuntor = { tipo: 'credencial', ate: Infinity, assinatura: assinatura(), mensagem: explicarErroAd(err) };
+    disjuntor = { tipo: 'credencial', ate: Infinity, assinatura: assinatura(), mensagem: explicarErroAd(err), tecnico: textoErro(err), em: Date.now() };
     if (novo) console.error(`Active Directory: ${disjuntor.mensagem} Buscas no AD suspensas até a configuração ser salva de novo.`);
   } else if (ehConexao(err) || ehCertificado(err)) {
     const novo = !disjuntor;
     const mensagem = explicarErroAd(err);
     // certificado recusado: diz o motivo (não é "sem resposta"); o resto: o aviso padrão
     const aviso = ehCertificado(err) && !ehConexao(err) ? `${mensagem} Tentando de novo em 1 min; dá para cadastrar à mão.` : AVISO_SEM_RESPOSTA;
-    disjuntor = { tipo: 'conexao', ate: Date.now() + DISJUNTOR_MS, assinatura: '', mensagem, aviso };
+    disjuntor = { tipo: 'conexao', ate: Date.now() + DISJUNTOR_MS, assinatura: '', mensagem, aviso, tecnico: textoErro(err), em: Date.now() };
     if (novo) console.error(`Active Directory sem resposta (${textoErro(err)}). Buscas no AD suspensas por 1 min.`);
   }
+}
+
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+/** Detalhe técnico do erro (sem repetir o que a explicação já diz), cortado para caber na tela. */
+const detalheTecnico = (t) => (t ? ` Detalhe: ${String(t).replace(/\s+/g, ' ').slice(0, 160)}.` : '');
+
+/**
+ * Para a tela do Active Directory (administrador): por que as buscas estão pulando o AD, com a causa e a
+ * hora — não o aviso do balcão ("dá para cadastrar à mão"). null = não está suspenso.
+ */
+export function adSuspensoMotivo() {
+  if (!adPulado() || !disjuntor) return null;
+  if (disjuntor.tipo === 'credencial') {
+    return `Buscas suspensas desde ${hhmm(disjuntor.em)}: ${disjuntor.mensagem}${detalheTecnico(disjuntor.tecnico)} Corrija e use Salvar e testar.`;
+  }
+  return `Falha às ${hhmm(disjuntor.em)}: ${disjuntor.mensagem}${detalheTecnico(disjuntor.tecnico)} As buscas pulam o AD até ${hhmm(disjuntor.ate)} e então tentam de novo.`;
 }
 
 /** Zera o disjuntor (configuração salva ou teste bem-sucedido). */

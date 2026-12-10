@@ -317,12 +317,24 @@ export function EmprestimosView({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && onCodigo(e.currentTarget.value)) e.preventDefault();
               }}
-              placeholder={isMobile ? 'Buscar pessoa, item, tombo…' : 'Buscar pessoa, turma, item ou bipe o tombo para devolver'}
+              placeholder={
+                isMobile
+                  ? 'Buscar pessoa, item, tombo…'
+                  : perm.pode('emprestimo.devolver')
+                    ? 'Buscar pessoa, turma, item ou bipe o tombo para devolver'
+                    : 'Buscar pessoa, turma, item ou tombo'
+              }
               aria-label="Buscar empréstimos"
               enterKeyHint="search"
             />
           </label>
-          <button type="button" className="icon-btn" onClick={onScan} title="Ler código para devolver (foto da etiqueta ou do tombo)" aria-label="Ler código">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onScan}
+            title={perm.pode('emprestimo.devolver') ? 'Ler código para devolver (foto da etiqueta ou do tombo)' : 'Ler código (foto da etiqueta ou do tombo)'}
+            aria-label="Ler código"
+          >
             <Icon name="scan" />
           </button>
           <select className="category-select" value={tipo} onChange={(e) => setTipo(e.target.value as TipoPessoa | 'todos')} aria-label="Tipo de pessoa">

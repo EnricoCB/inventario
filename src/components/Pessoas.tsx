@@ -152,12 +152,21 @@ export function RegraPendencia({
   podeLiberar,
   justificativa,
   onJustificativa,
+  focar = false,
 }: {
   modo: ModoPendencia;
   podeLiberar: boolean;
   justificativa: string;
   onJustificativa: (s: string) => void;
+  /** foco no motivo ao aparecer (liberação obrigatória, no computador) */
+  focar?: boolean;
 }) {
+  const motivoRef = useRef<HTMLInputElement>(null);
+  const focarRef = useRef(focar);
+  focarRef.current = focar;
+  useEffect(() => {
+    if (focarRef.current) motivoRef.current?.focus();
+  }, []);
   if (modo === 'bloquear' && !podeLiberar) {
     return (
       <SemPermissao
@@ -174,6 +183,7 @@ export function RegraPendencia({
           : 'Para emprestar mesmo assim, confirme no botão abaixo. Fica registrado no histórico do empréstimo.'}
       </div>
       <input
+        ref={motivoRef}
         className="field-input"
         value={justificativa}
         onChange={(e) => onJustificativa(e.target.value)}

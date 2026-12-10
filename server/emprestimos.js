@@ -4,8 +4,8 @@
 import { db, getSetting, setSetting } from './db.js';
 import { stmts, itemRow, recordMovement, UNDO_MS } from './model.js';
 import { pode } from './permissoes.js';
-import { adConfig, adConfigurado, adPulado, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
-import { acharPatrimonio, anotarPatrimonio, chaveTombo, listaTombos, normalizeName, parsePatrimonios, rotuloPatrimonio } from './normalize.js';
+import { adConfig, adConfigurado, adSuspensoMotivo, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
+import { acharPatrimonio, anotarPatrimonio, chaveTombo, listaTombos, normalizeName, parsePatrimonios, problemaPatrimonio, rotuloPatrimonio } from './normalize.js';
 import { kitsDoEmprestimo } from './kits.js';
 
 export const TIPOS_PESSOA = ['estudante', 'professor', 'funcionario', 'outro'];
@@ -41,7 +41,8 @@ const q = {
   ),
   insEvento: db.prepare('INSERT INTO emprestimo_eventos (emprestimo_id, tipo, detalhe, who, ts) VALUES (?, ?, ?, ?, ?)'),
   devolveLinha: db.prepare(
-    'UPDATE emprestimo_itens SET ok = ok + ?, defeito = defeito + ?, perdido = perdido + ?, tombos_devolvidos = ? WHERE id = ?'
+    `UPDATE emprestimo_itens SET ok = ok + @ok, defeito = defeito + @defeito, perdido = perdido + @perdido,
+       tombos_devolvidos = @devolvidos, tombos_defeito = @tDefeito, tombos_perdidos = @tPerdidos WHERE id = @id`
   ),
   /** linhas do item ainda com algo fora (empréstimos não cancelados), com quem levou */
   foraDoItem: db.prepare(
@@ -49,7 +50,7 @@ const q = {
      WHERE ei.item_id = ? AND e.cancelado = 0 AND ei.qtd - ei.ok - ei.defeito - ei.perdido > 0 ORDER BY ei.id`
   ),
   setPatrimonios: db.prepare('UPDATE items SET patrimonios = ?, updated_at = ? WHERE id = ?'),
-  setKit: db.prepare('UPDATE emprestimos SET kit_nome = ? WHERE id = ?'),
+  setKit: db.prepare('UPDATE emprestimos SET kit_nome = ?, kit_ids = ? WHERE id = ?'),
   fechar: db.prepare('UPDATE emprestimos SET fechado_em = ? WHERE id = ?'),
   cancelar: db.prepare('UPDATE emprestimos SET cancelado = 1, fechado_em = ? WHERE id = ?'),
   responsavel: db.prepare(
@@ -143,11 +144,34 @@ const linhaRow = (l, cancelado) => ({
   tombosDevolvidos: l.tombos_devolvidos ?? '',
   /** tombos que ainda estão com a pessoa */
   tombosFora: tombosForaDaLinha(l, cancelado),
+  /** dos devolvidos, os que voltaram com defeito / os perdidos (só os identificados) */
+  tombosDefeito: l.tombos_defeito ?? '',
+  tombosPerdidos: l.tombos_perdidos ?? '',
   ok: l.ok,
   defeito: l.defeito,
   perdido: l.perdido,
   pendente: pend(l),
 });
+
+const idsDeKit = (s) => {
+  try {
+    const v = JSON.parse(s || '[]');
+    return Array.isArray(v) ? v.filter((x) => Number.isInteger(x) && x > 0) : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Tombos de uma ocorrência (perda ou defeito) da linha: os identificados na devolução (tombos_perdidos /
+ * tombos_defeito). Sem essa informação (linhas antigas, ou devolução que não disse qual bem foi qual),
+ * só dá para afirmar quando a linha INTEIRA terminou nesse estado; senão, nenhum tombo é citado.
+ */
+function tombosDaOcorrencia(l, estado) {
+  const ident = listaTombos(estado === 'perdido' ? l.tombos_perdidos : l.tombos_defeito);
+  if (ident.length) return ident.join(', ');
+  return l[estado] === l.qtd ? listaTombos(l.tombos).join(', ') : '';
+}
 
 function empRow(e, linhas, eventos) {
   const now = Date.now();
@@ -171,6 +195,8 @@ function empRow(e, linhas, eventos) {
     finalidade: e.finalidade,
     /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */
     kitNome: e.kit_nome ?? '',
+    /** ids desses kits ([] nos empréstimos de antes desta coluna) */
+    kitIds: idsDeKit(e.kit_ids),
     saiuEm: e.saiu_em,
     prazo: e.prazo,
     criadoPor: e.criado_por,
@@ -377,16 +403,17 @@ export function historicoPessoa(id, user) {
   let perdas = 0;
   let defeitos = 0;
   for (const e of validos) {
-    const comOcorr = e.itens.filter((l) => l.defeito > 0 || l.perdido > 0);
-    if (!comOcorr.length) continue;
+    const brutas = q.linhas.all(e.id).filter((l) => l.defeito > 0 || l.perdido > 0);
+    if (!brutas.length) continue;
     const em = q.ultimaDevolucao.get(e.id)?.ts ?? e.fechadoEm ?? e.saiuEm;
-    for (const l of comOcorr) {
+    for (const l of brutas) {
       perdas += l.perdido;
       defeitos += l.defeito;
       if (em < now - ANO) continue;
-      const base = { emprestimoId: e.id, itemId: l.itemId, item: l.item, unidade: l.unidade, tombos: l.tombos, em };
-      if (l.perdido > 0) ocorrencias.push({ ...base, tipo: 'perda', qtd: l.perdido });
-      if (l.defeito > 0) ocorrencias.push({ ...base, tipo: 'defeito', qtd: l.defeito });
+      // só os tombos daquele estado: o bem que voltou bom não aparece como perdido
+      const base = { emprestimoId: e.id, itemId: l.item_id, item: l.item_nome, unidade: l.item_unidade, em };
+      if (l.perdido > 0) ocorrencias.push({ ...base, tombos: tombosDaOcorrencia(l, 'perdido'), tipo: 'perda', qtd: l.perdido });
+      if (l.defeito > 0) ocorrencias.push({ ...base, tombos: tombosDaOcorrencia(l, 'defeito'), tipo: 'defeito', qtd: l.defeito });
     }
   }
   ocorrencias.sort((a, b) => b.em - a.em);
@@ -501,6 +528,14 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
           throw new HttpError(400, `Tombo ${t} não está nos patrimônios de ${it.name}`, { code: 'tombo_inexistente', tombo: t });
         }
         rotulo = rotuloPatrimonio(p);
+        // o bem anotado como perdido não sai de novo (a tela trava o chip; isto vale para qualquer cliente)
+        if (problemaPatrimonio(p.obs) === 'perdido') {
+          throw new HttpError(
+            409,
+            `Tombo ${rotulo} está anotado como perdido no patrimônio (${p.obs}). Corrija a observação do patrimônio se ele foi encontrado.`,
+            { code: 'tombo_perdido', tombo: rotulo, obs: p.obs, itemId: it.id }
+          );
+        }
       }
       const k = chaveDoBem(rows, rotulo);
       if (ja.tombos.has(k)) throw new HttpError(400, `Tombo ${rotulo} aparece duas vezes neste empréstimo`, { code: 'tombo_repetido', tombo: rotulo });
@@ -661,8 +696,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
 
   // ---------- configuração do AD ----------
 
-  // suspenso: aviso quando as buscas estão pulando o AD (sem resposta ou senha recusada), senão null
-  api.get('/ad/config', (_req, res) => res.json({ ...adConfig(), suspenso: adPulado() }));
+  // suspenso: por que as buscas estão pulando o AD (causa técnica e hora, para quem configura), senão null
+  api.get('/ad/config', (_req, res) => res.json({ ...adConfig(), suspenso: adSuspensoMotivo() }));
   api.put(
     '/ad/config',
     exige('ad.configurar'),
@@ -674,7 +709,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       const travado = mudancaTravada(b);
       if (travado) throw new HttpError(400, travado, { code: 'ad_travado' });
       const { senhaApagada } = salvarAdConfig(b, req.user.name);
-      res.json({ ...adConfig(), suspenso: adPulado(), senhaApagada });
+      res.json({ ...adConfig(), suspenso: adSuspensoMotivo(), senhaApagada });
     })
   );
   api.post(
@@ -891,7 +926,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         }
         // veio de um kit: o nome fica no empréstimo (detalhe e termo) e o evento diz se faltou algo dele
         const kit = kitsDoEmprestimo(b.kits, new Map([...pedido].map(([itemId, p]) => [itemId, p.qtd])));
-        if (kit.nome) q.setKit.run(kit.nome, empId);
+        if (kit.nome) q.setKit.run(kit.nome, JSON.stringify(kit.ids), empId);
         q.insEvento.run(
           empId, 'saida',
           `${partes.join(' · ')} · prazo ${fmtData(prazo)}${resp ? ` · responsável: ${resp.nome}` : ''}${kit.detalhe ? ` · ${kit.detalhe}` : ''}`,
@@ -914,7 +949,10 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
    * Quais tombos voltaram nesta devolução da linha `l`, e em que estado: { tombo, estado|null }[].
    * Os informados (r.tombos = { ok: [], defeito: [], perdido: [] }) precisam estar com a pessoa nesta
    * linha, sem repetir, e não podem passar da quantidade daquele estado. Se a linha fecha agora, os
-   * tombos que sobraram voltaram também: com o estado deduzido quando só um estado sobrou na conta.
+   * tombos que sobraram voltaram também. O estado deles só é deduzido quando a conta fecha: um estado só
+   * sobrou e há unidades sem tombo para todos eles; ou a linha inteira terminou num estado só. Sobrar mais
+   * tombos do que unidades (devolução parcial antiga, por quantidade, sem dizer qual bem voltou) deixa o
+   * estado null: o tombo sai da lista de "fora", mas nenhum bem é anotado como perdido ou com defeito.
    */
   function tombosDaDevolucao(l, r, n, itNome) {
     const fora = tombosForaDaLinha(l);
@@ -946,8 +984,19 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     if (total === pend(l)) {
       const sobra = fora.filter((t) => !vistos.has(chaveTombo(t)));
       if (sobra.length) {
-        const resto = ESTADOS_DEV.filter((e) => n[e] - out.filter((x) => x.estado === e).length > 0);
-        for (const t of sobra) out.push({ tombo: t, estado: resto.length === 1 ? resto[0] : null });
+        // unidades desta devolução que ainda não têm tombo, por estado
+        const semTombo = Object.fromEntries(ESTADOS_DEV.map((e) => [e, n[e] - out.filter((x) => x.estado === e).length]));
+        const resto = ESTADOS_DEV.filter((e) => semTombo[e] > 0);
+        // devoluções anteriores sem dizer o tombo: qualquer um dos que "sobraram" pode ter voltado nelas
+        const antesSemTombo = l.ok + l.defeito + l.perdido - listaTombos(l.tombos_devolvidos).length;
+        let estado = null;
+        if (resto.length === 1 && antesSemTombo <= 0 && sobra.length <= semTombo[resto[0]]) estado = resto[0];
+        else {
+          // a linha toda (esta devolução + as anteriores) num estado só: todo bem dela ficou nesse estado
+          const fim = ESTADOS_DEV.filter((e) => l[e] + n[e] > 0);
+          if (fim.length === 1) estado = fim[0];
+        }
+        for (const t of sobra) out.push({ tombo: t, estado });
       }
     }
     return out;
@@ -982,9 +1031,22 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
             throw new HttpError(400, `${it.name}: só faltam ${pend(l)} para devolver`, { code: 'devolucao_maior' });
           }
           const voltaram = tombosDaDevolucao(l, r, { ok, defeito: def, perdido: perd }, it.name);
-          const devolvidos = [...listaTombos(l.tombos_devolvidos), ...voltaram.map((x) => x.tombo)].join(', ');
-          q.devolveLinha.run(ok, def, perd, devolvidos, l.id);
           const tombosDe = (estado) => voltaram.filter((x) => x.estado === estado).map((x) => x.tombo);
+          const junta = (antes, novos) => [...listaTombos(antes), ...novos].join(', ');
+          q.devolveLinha.run({
+            ok,
+            defeito: def,
+            perdido: perd,
+            devolvidos: junta(l.tombos_devolvidos, voltaram.map((x) => x.tombo)),
+            tDefeito: junta(l.tombos_defeito, tombosDe('defeito')),
+            tPerdidos: junta(l.tombos_perdidos, tombosDe('perdido')),
+            id: l.id,
+          });
+          // tombos que voltaram sem dar para saber qual foi qual: citados à parte, sem atribuir estado
+          const semEstado = tombosDe(null);
+          const notaSemEstado = semEstado.length
+            ? ` · ${semEstado.length === 1 ? `tombo ${semEstado[0]} sem estado identificado` : `tombos ${semEstado.join(', ')} sem identificar qual voltou como`}`
+            : '';
           // o patrimônio do item passa a dizer o que aconteceu com o bem (o setor de patrimônio precisa do tombo)
           let pats = it.patrimonios;
           const anotados = [];
@@ -1006,14 +1068,14 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
             q.itemQty.run({ id: l.item_id, uso: ok, defeito: def, now });
             recordMovement({
               itemId: l.item_id, kind: 'devolucao', delta: ok, dDefeito: def,
-              note: `Devolução #${e.id} · ${e.pessoa_nome}${entreTombos([...tombosDe('ok'), ...tombosDe('defeito'), ...tombosDe(null)])}${obs ? ` · ${obs}` : ''}${perd ? '' : notaPat}`,
+              note: `Devolução #${e.id} · ${e.pessoa_nome}${entreTombos([...tombosDe('ok'), ...tombosDe('defeito')])}${notaSemEstado}${obs ? ` · ${obs}` : ''}${perd ? '' : notaPat}`,
               who: req.user.name, ts: now,
             });
           }
           if (perd) {
             recordMovement({
               itemId: l.item_id, kind: 'perda', delta: 0,
-              note: `Não devolvido/perdido: ${perd} ${it.unit}${entreTombos(tombosDe('perdido'))} · empréstimo #${e.id} · ${e.pessoa_nome}${obs ? ` · ${obs}` : ''}${notaPat}`,
+              note: `Não devolvido/perdido: ${perd} ${it.unit}${entreTombos(tombosDe('perdido'))} · empréstimo #${e.id} · ${e.pessoa_nome}${notaSemEstado}${obs ? ` · ${obs}` : ''}${notaPat}`,
               who: req.user.name, ts: now,
             });
           }
@@ -1026,7 +1088,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
               perd && `${perd} perdido(s)${entreTombos(tombosDe('perdido'))}`,
             ]
               .filter(Boolean)
-              .join(' ')
+              .join(' ') + notaSemEstado
           );
         }
         if (!algo) throw new HttpError(400, 'Informe o que voltou', { code: 'devolucao_vazia' });

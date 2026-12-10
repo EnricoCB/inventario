@@ -77,6 +77,9 @@ grava antes um backup completo (banco + fotos) em `data/backups/antes-do-seed-AA
    acontece.
 4. Para voltar ao estado anterior, siga [Restaurar um backup](#restaurar-um-backup) usando esse
    arquivo `estoque-antes-v1-….db` (ou o backup diário de antes da atualização).
+5. Atualizou com um **levantamento aberto**? Pode continuar contando: o app refaz sozinho o que estava
+   emprestado na abertura, e o "Antes × contado" da planilha continua certo (aparece no console:
+   "Levantamento aberto durante a atualização…").
 
 Personalizou as listas da planilha? Elas ficam em `data/vocab.json`, fora do git: o `git pull` não
 mexe nelas (veja [Planilha](#planilha-xlsx)).
@@ -169,6 +172,10 @@ backup, vão para lá o banco do dia (mesma regra de 14 + 12) e, só o que é no
 `fotos/` e `levantamentos/`. Pasta de rede no Windows: a tarefa roda como SYSTEM, que entra na rede
 como a conta do computador (`DOMÍNIO\NOMEDAMAQUINA$`); dê a ela permissão de **Modificar** na pasta.
 
+O backup **não leva segredos**: as sessões abertas e a senha da conta de serviço do AD ficam de fora
+(quem lê a pasta de backup não entra no app nem leva a senha do domínio). Também no banco em uso as
+sessões ficam guardadas só como "impressão digital" (hash), que não serve para entrar.
+
 Na tela: menu do usuário → **Backup** mostra o último backup, o próximo, onde ficam e o botão **Fazer
 backup agora**. Se um backup falhar (disco cheio, pasta de rede fora do ar) ou estiver atrasado há mais
 de 2 dias, o avatar ganha um ponto vermelho e o item Backup mostra **Atenção** com o motivo. A falha
@@ -183,7 +190,8 @@ fica no log e não derruba o app.
 3. Copie o backup escolhido (`data/backups/estoque-AAAA-MM-DD.db`, ou o da pasta `BACKUP_DIR`) para
    `data/estoque.db`.
 4. Perdeu fotos ou planilhas? Copie `fotos/` e `levantamentos/` da pasta `BACKUP_DIR` para `data/`.
-5. Inicie o app e confira.
+5. Inicie o app e confira. Todos precisam **entrar de novo** (o backup não leva as sessões) e, se a
+   senha do AD foi salva pela tela, digite-a de novo em **Active Directory** (o backup não leva a senha).
 
 ## Registros (logs)
 
@@ -254,9 +262,13 @@ da máquina certo (sincronizado com o servidor do domínio).
 
 - **Sessão:** cada aparelho fica conectado até **30 dias sem uso** ou **180 dias** desde o login;
   depois pede a senha de novo. Trocar a própria senha desconecta os outros aparelhos da pessoa.
-- **Senha errada:** depois de **5 tentativas erradas** (no mesmo aparelho ou no mesmo nome), o
-  login espera: "Muitas tentativas. Tente de novo em 1 min". A espera dobra a cada novo erro
-  (até 1 hora) e zera quando a senha certa é digitada.
+- **Senha errada:** depois de **5 tentativas erradas da mesma conta no mesmo aparelho**, o login
+  daquele aparelho para aquela conta espera: "Muitas tentativas. Tente de novo em 1 min". A espera
+  dobra a cada novo erro (até 1 hora) e zera quando a senha certa é digitada. Tentativas feitas ao
+  mesmo tempo (uma rajada) também contam: no máximo 5 senhas são conferidas. Um aparelho que erra
+  **20 vezes** em contas diferentes (ou a mesma conta errada **30 vezes** a partir de aparelhos
+  diferentes) espera 2 min. Chutes de outro aparelho **não trancam o dono**: na própria máquina do
+  servidor (`http://localhost:3001`) o login sempre funciona.
 - **Redefinir a senha de um colega** (Membros da equipe, só administrador) pede também a **sua** senha. Fica
   registrado quem redefiniu e quando (aparece na lista de membros), as sessões do colega caem e, no
   próximo login, ele vê o aviso "Sua senha foi redefinida por Ana em 09/12". A lista também mostra
@@ -309,14 +321,16 @@ que foi achado e **não está na carga**. O app faz essa conta em **Relatórios 
 1. **Exporte a relação** de bens sob responsabilidade do setor: no SUAP, a lista de bens (inventário)
    do setor, em planilha **.xlsx** ou **.csv** (o .csv do SUAP costuma vir em Latin-1 e com `;` — o app
    reconhece sozinho). Serve também uma planilha própria, com uma coluna para o tombo. `.xls` antigo e
-   `.ods`: abra e salve como `.xlsx`. Até 15 MB e 50.000 linhas.
+   `.ods`: abra e salve como `.xlsx`. Até 15 MB e 50.000 linhas; o `.xlsx` também até 60 MB
+   descompactado e 500 mil células (mais que isso: exporte só os bens do setor, tire colunas ou use `.csv`).
 2. **Importar relação de bens** (técnico ou administrador): escolha o arquivo e confira as colunas. O app
    sugere Tombo, Descrição, Local (sala) e Estado (conservação) pelos nomes do cabeçalho (Número, Nº
    patrimônio, Tombo, Inventário…; Descrição, Material, Denominação…; Sala, Local, Ambiente, Setor…;
    Estado de conservação, Situação…), mesmo com título antes do cabeçalho, e dá para trocar cada uma. Na
    planilha com várias abas, escolha a aba. Antes de importar ele avisa quantas linhas ficam de fora (sem
    tombo) e quais tombos se repetem (vale a 1ª linha).
-3. **Confira:** os números do painel também são filtros:
+3. **Confira:** os números do painel também são filtros. O painel mostra as 10 primeiras linhas (5 no
+   celular); **Ver todos** abre a lista inteira, com busca:
    - **Não encontrados:** na relação, sem nenhum item do app com aquele tombo — é a lista para ir procurar
      (com a sala e o que mais veio na linha do arquivo);
    - **Encontrados:** o tombo está nos Patrimônios de algum item (toque para abrir o item);
@@ -378,7 +392,8 @@ por tombo): as quantidades somam. Estados: **Em dia**, **Vence hoje**, **Atrasad
 - **Registrar devolução:** por item, quanto voltou **bom**, **com defeito** (vai para *com defeito*)
   ou **não voltou / perdido** (sai do estoque). Item com tombo é marcado **tombo a tombo**
   (Emprestado / Bom / Defeito / Perdido). Aceita devolução parcial; com defeito, pede a
-  observação. Atalho **Tudo voltou em ordem**.
+  observação. Atalho **Tudo voltou em ordem**. Depois de ler ou marcar algo, tocar fora não fecha e
+  Cancelar/✕/Esc perguntam antes de descartar (o Novo empréstimo também).
 - **Renovar** muda o prazo; **Cancelar** (registrado por engano) devolve tudo ao estoque.
 - **Cobrar:** e-mail para a pessoa, ou **Cobrar atrasados** (um e-mail com todos em cópia oculta).
   Estudante sem e-mail com professor(a) responsável: o botão vira **E-mail ao(à) professor(a)**.
@@ -410,10 +425,17 @@ inteiro que está em Patrimônios (`4522`, `SN 8H2L1` ou `8H2L1`).
   Depois de confirmar (ou fechar), a busca volta a ter o cursor para o próximo da fila.
 - **Defeito ou perda de um tombo** ficam anotados em Patrimônios do item, no mesmo formato
   (`4522 | SN 8H2L1 | defeito na devolução #12 em 09/12: tela trincada` ou
-  `… | perdido no empréstimo #12 em 09/12`): o patrimônio sabe qual bem e o chip deixa de oferecer o
-  perdido.
+  `… | perdido no empréstimo #12 em 09/12`): o patrimônio sabe qual bem, o chip deixa de oferecer o
+  perdido e o **servidor recusa** emprestar o tombo anotado como perdido (se ele foi encontrado, corrija
+  a observação do patrimônio). Devolução **sem dizer o tombo** só anota quando não há dúvida de qual bem
+  foi (ex.: a linha inteira perdida); com dúvida (2 tombos, 1 perdido, devolução antiga por quantidade),
+  nenhum bem é anotado e o histórico diz "tombos 4522, 4523 sem identificar qual". O histórico da pessoa
+  cita só o tombo perdido ou com defeito, não os que voltaram bons.
+- No computador, depois de escolher a pessoa, tocar num kit, em **Tudo voltou em ordem** ou no estado de
+  um tombo, o cursor volta para o campo de leitura: a próxima leitura da pistola entra direto.
 - O **termo** lista os tombos com o nº de série; a planilha (aba Empréstimos) ganha a coluna
-  **Tombos devolvidos**; "com quem está" (no detalhe do item) mostra só os tombos que ainda estão fora.
+  **Tombos devolvidos** (no fim, depois de *Registrado por*: as colunas de antes não mudam de lugar);
+  "com quem está" (no detalhe do item) e o e-mail de **Cobrar** mostram só os tombos que ainda estão fora.
 - **Empréstimos de antes desta versão** continuam valendo: devolvido por inteiro não tem tombo fora;
   devolvido em parte (sem dizer qual tombo voltou) segura os tombos daquela linha até fechar.
 
@@ -439,7 +461,8 @@ O que sempre sai junto (notebook + carregador + mouse; adaptador + cabo HDMI par
 - O empréstimo guarda as **próprias linhas** e o **nome do kit**: o detalhe e o termo mostram "Kit: Notebook
   completo", a planilha (aba Empréstimos) ganha a coluna **Kit**, no fim, e o histórico diz se faltou algo do
   kit ("kit Notebook completo (sem Headset)"). Editar ou excluir o kit depois **não muda** nenhum empréstimo
-  já feito.
+  já feito, e a etiqueta do kit continua achando o empréstimo (mesmo com o kit renomeado ou com "+" no
+  nome). Tocar no mesmo kit de novo soma mais um e avisa ("Kit Apresentação somado de novo: …").
 
 ### Quem deve algo: aviso ao emprestar e histórico da pessoa
 
@@ -493,7 +516,8 @@ Menu do usuário → **Active Directory**:
 pessoas passa 1 minuto sem consultá-lo e mostra na hora as pessoas já cadastradas, com o aviso "AD sem
 resposta — tentando de novo em 1 min; dá para cadastrar à mão". **Senha da conta de serviço recusada**
 (errada, expirada, conta bloqueada): o app **para de tentar** até a configuração ser salva de novo,
-para não bloquear a conta no domínio com tentativas erradas; a tela do Active Directory mostra o motivo.
+para não bloquear a conta no domínio com tentativas erradas; a tela do Active Directory mostra o motivo
+(com a hora da falha e o detalhe técnico, ex.: `connect ECONNREFUSED 10.0.0.5:389`).
 **Salvar e testar** sempre tenta, mesmo nesses casos.
 
 - **Prefira `ldaps://`** (porta 636). Com `ldap://` a tela avisa que a senha da conta de serviço

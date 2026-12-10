@@ -594,6 +594,8 @@ export default function App() {
 
   // Atalhos: "/" foca a busca, Esc fecha o overlay de cima
   const closeTop = useRef<() => void>(() => {});
+  /** "fechar" do Novo empréstimo aberto (pergunta antes de descartar o que foi preenchido) */
+  const novoEmpFechar = useRef<(() => void) | null>(null);
   closeTop.current = () => {
     if (pop) setPop(null);
     else if (estadoId != null) setEstadoId(null);
@@ -602,7 +604,7 @@ export default function App() {
     else if (resumoLev) setResumoLev(null);
     else if (userModal) setUserModal(null);
     else if (registrar) setRegistrar(null);
-    else if (novoEmp) setNovoEmp(null);
+    else if (novoEmp) (novoEmpFechar.current ?? (() => setNovoEmp(null)))();
     else if (drawerId != null) closeDrawer();
     else if (selecting) setSelecting(false);
   };
@@ -808,8 +810,8 @@ export default function App() {
         if (err instanceof ApiError && ['pessoa_com_pendencia', 'pendencia_bloqueada', 'justificativa_obrigatoria'].includes(err.code ?? '')) throw err;
         // tombo que outra pessoa acabou de emprestar (ou que não existe / a mais): o sheet mostra qual, e a
         // lista é relida para o chip aparecer como "com fulano"
-        if (err instanceof ApiError && ['tombo_emprestado', 'tombo_inexistente', 'tombos_demais', 'tombo_repetido'].includes(err.code ?? '')) {
-          if (err.code === 'tombo_emprestado' || err.code === 'tombo_inexistente') reloadLight().catch(quietError);
+        if (err instanceof ApiError && ['tombo_emprestado', 'tombo_inexistente', 'tombo_perdido', 'tombos_demais', 'tombo_repetido'].includes(err.code ?? '')) {
+          if (['tombo_emprestado', 'tombo_inexistente', 'tombo_perdido'].includes(err.code ?? '')) reloadLight().catch(quietError);
           throw err;
         }
         handleApiError(err);
@@ -917,7 +919,12 @@ export default function App() {
         return;
       }
       const org = orgName || 'Setor de TI';
-      const itens = (e: Emprestimo) => e.itens.filter((l) => l.pendente > 0).map((l) => `- ${l.pendente} ${l.unidade} ${l.item}${l.tombos ? ` (tombo ${l.tombos})` : ''}`).join('\n');
+      // só os tombos que ainda estão com a pessoa (os que já voltaram não são cobrados)
+      const itens = (e: Emprestimo) =>
+        e.itens
+          .filter((l) => l.pendente > 0)
+          .map((l) => `- ${l.pendente} ${l.unidade} ${l.item}${l.tombosFora.length ? ` (${l.tombosFora.length === 1 ? 'tombo' : 'tombos'} ${l.tombosFora.join(', ')})` : ''}`)
+          .join('\n');
       let href: string;
       if (comEmail.length === 1) {
         const e = comEmail[0];
@@ -1234,7 +1241,12 @@ export default function App() {
       // etiqueta do kit: o empréstimo em aberto que saiu com ele (o kit voltou inteiro → "Tudo voltou em ordem")
       if (r?.kit) {
         const kit = r.kit;
-        const comKit = emprestimos.filter((e) => e.ativo && e.kitNome.split(' + ').some((n) => normalizeName(n) === normalizeName(kit.nome)));
+        // pelo id do kit (vale com "+" no nome e com o kit renomeado depois); empréstimos de antes do
+        // kit_ids: pelo nome gravado, inteiro e depois cada parte de "Kit A + Kit B"
+        const mesmoNome = (n: string) => normalizeName(n) === normalizeName(kit.nome);
+        const comKit = emprestimos.filter(
+          (e) => e.ativo && (e.kitIds?.length ? e.kitIds.includes(kit.id) : !!e.kitNome && (mesmoNome(e.kitNome) || e.kitNome.split(' + ').some(mesmoNome)))
+        );
         if (comKit.length === 1) {
           vibrarLeitura();
           setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
@@ -1248,7 +1260,10 @@ export default function App() {
         }
         vibrarLeitura(false);
         if (comKit.length > 1) {
-          setEmpFiltro((f) => ({ texto: kit.nome, n: f.n + 1 }));
+          // a busca da lista procura no nome gravado no empréstimo (o kit pode ter sido renomeado)
+          const gravados = new Set(comKit.map((e) => e.kitNome));
+          const texto = gravados.size === 1 ? [...gravados][0] : kit.nome;
+          setEmpFiltro((f) => ({ texto, n: f.n + 1 }));
           toast(`${comKit.length} empréstimos com o kit ${kit.nome} — escolha`, 4200);
         } else {
           setEmpFiltro((f) => ({ texto: '', n: f.n + 1 }));
@@ -1837,6 +1852,7 @@ export default function App() {
         <Exit show={!!novoEmp}>
           {novoEmp && (
             <NovoEmprestimoSheet
+              fecharRef={novoEmpFechar}
               items={items}
               emprestimos={emprestimos}
               kits={kits}

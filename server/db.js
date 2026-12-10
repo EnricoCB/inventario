@@ -147,7 +147,9 @@ fs.mkdirSync(FOTOS_DIR, { recursive: true });
 // Levantamento × empréstimos: no movimento 'zerar', quantas unidades estavam EMPRESTADAS na abertura
 // (retrato, não é variação: o que está emprestado não é zerado). "Antes" = em uso + defeito + descarte
 // zerados + este número, a mesma base do "contado" (total do item, que inclui o emprestado).
-// Movimentos antigos ficam com 0, como eram calculados antes.
+// Movimentos antigos ficam com 0, como eram calculados antes — menos os do levantamento ABERTO durante a
+// atualização, que são preenchidos mais abaixo (preencherEmprestadoNaAbertura).
+const dEmprestadoNovo = !hasColumn('movements', 'd_emprestado');
 addColumn('movements', 'd_emprestado', 'INTEGER NOT NULL DEFAULT 0');
 
 // "Desfazer": retrato do item ANTES de cada mudança de quantidade (registro, +/−, alterar situação,
@@ -233,6 +235,10 @@ addColumn('emprestimos', 'resp_login', "TEXT NOT NULL DEFAULT ''");
 // controle por tombo: quais tombos da linha já voltaram (bons, com defeito ou perdidos), no mesmo formato
 // de `tombos` ("5110, 5111"). Linhas antigas ficam '' — a linha toda devolvida não tem tombo fora.
 addColumn('emprestimo_itens', 'tombos_devolvidos', "TEXT NOT NULL DEFAULT ''");
+// dos tombos devolvidos, quais voltaram com defeito e quais foram perdidos (o histórico da pessoa cita só
+// esses na ocorrência). '' = nenhum identificado; linhas antigas ficam '' (não se sabe qual foi qual).
+addColumn('emprestimo_itens', 'tombos_defeito', "TEXT NOT NULL DEFAULT ''");
+addColumn('emprestimo_itens', 'tombos_perdidos', "TEXT NOT NULL DEFAULT ''");
 
 // ---------- kits de empréstimo (aditivo e idempotente) ----------
 // Conjuntos que saem juntos (notebook + carregador + mouse): itens = JSON [{itemId, qtd}]. Excluir só
@@ -255,6 +261,53 @@ db.exec(`
 `);
 // nome(s) do(s) kit(s) de onde o empréstimo saiu ("Notebook completo"); '' = montado item a item
 addColumn('emprestimos', 'kit_nome', "TEXT NOT NULL DEFAULT ''");
+// ids desses kits (JSON [id]): a etiqueta KIT-<id> acha o empréstimo mesmo com "+" no nome do kit ou com o
+// kit renomeado depois. Empréstimos antigos ficam '[]' (a busca cai no nome gravado).
+addColumn('emprestimos', 'kit_ids', "TEXT NOT NULL DEFAULT '[]'");
+
+/**
+ * Atualização feita com um levantamento aberto: os 'zerar' dele são de antes da coluna d_emprestado e
+ * ficaram com 0, e o "Antes × contado" acusaria "Encontrado a mais" em todo item que tinha unidades
+ * emprestadas. O emprestado na abertura é refeito pelo caminho inverso: o emprestado de agora, menos o
+ * que saiu emprestado depois da abertura, mais o que voltou (devolução/cancelamento) ou foi dado como
+ * perdido depois dela. Roda só na vez em que a coluna nasce.
+ */
+function preencherEmprestadoNaAbertura() {
+  const lev = db.prepare('SELECT id, started_at FROM levantamentos WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1').get();
+  if (!lev) return;
+  const zerados = db.prepare("SELECT id, item_id FROM movements WHERE lev_id = ? AND kind = 'zerar'").all(lev.id);
+  if (!zerados.length) return;
+  const agora = db.prepare(
+    `SELECT COALESCE(SUM(ei.qtd - ei.ok - ei.defeito - ei.perdido), 0) AS n
+     FROM emprestimo_itens ei JOIN emprestimos e ON e.id = ei.emprestimo_id WHERE ei.item_id = ? AND e.cancelado = 0`
+  );
+  const depois = db.prepare(
+    `SELECT kind, delta, d_defeito AS dDefeito, note FROM movements
+     WHERE item_id = ? AND ts > ? AND kind IN ('emprestimo', 'devolucao', 'perda')`
+  );
+  const gravar = db.prepare('UPDATE movements SET d_emprestado = ? WHERE id = ?');
+  let n = 0;
+  db.transaction(() => {
+    for (const z of zerados) {
+      let saldo = agora.get(z.item_id).n;
+      for (const m of depois.all(z.item_id, lev.started_at)) {
+        if (m.kind === 'emprestimo') saldo += m.delta; // delta = −qtd: saiu depois da abertura
+        else if (m.kind === 'devolucao') saldo += m.delta + m.dDefeito; // voltou depois (ou foi cancelado)
+        else saldo += Number(/perdido:\s*(\d+)/.exec(m.note)?.[1] ?? 0); // "Não devolvido/perdido: 2 un …"
+      }
+      if (saldo > 0) {
+        gravar.run(saldo, z.id);
+        n += 1;
+      }
+    }
+  })();
+  if (n) {
+    console.log(
+      `Levantamento aberto durante a atualização (#${lev.id}): emprestado na abertura refeito para ${n} ${n === 1 ? 'item' : 'itens'} ("Antes × contado").`
+    );
+  }
+}
+if (dEmprestadoNovo) preencherEmprestadoNaAbertura();
 
 // ---------- relação de bens (carga patrimonial do SUAP ou planilha) — aditivo e idempotente ----------
 // bens_importacoes: cada arquivo importado (o registro das anteriores fica como histórico). bens: só as
@@ -344,6 +397,19 @@ export function setSetting(key, value) {
 }
 
 export const orgName = () => getSetting('org_name', 'SERTI') || 'SERTI';
+
+// ---------- cópias do banco ----------
+
+/**
+ * Numa CÓPIA do banco (backup diário, backup antes do seed): apaga as sessões e a senha da conta de
+ * serviço do AD. Quem só lê a pasta de backup (a cópia na rede, um pendrive) não leva a senha do domínio
+ * nem entra como alguém da equipe. VACUUM no fim: o que foi apagado não fica nas páginas livres do
+ * arquivo. Ao restaurar um backup, é preciso digitar de novo a senha do AD e entrar de novo.
+ */
+export function tirarSegredos(copia) {
+  copia.exec("DELETE FROM sessions; UPDATE settings SET value = '' WHERE key = 'ad_bind_password';");
+  copia.exec('VACUUM');
+}
 
 // ---------- WAL e encerramento ----------
 

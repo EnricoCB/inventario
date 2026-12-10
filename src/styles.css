@@ -2587,9 +2587,11 @@ button, a.btn-link, .pill, .tab {
 /* chips de tombo: com defeito (âmbar), fora ou perdido (desabilitado) */
 .tombo-chip.def:not(.on) { border-color: var(--amber-border); background: var(--amber-bg); color: var(--amber-soft); }
 .tombo-chip.def.on { border-color: var(--amber); }
-.tombo-chip.fora { opacity: .62; cursor: not-allowed; border-style: dashed; background: transparent; }
+/* emprestado agora: sem opacidade (a informação "com quem" precisa ser legível); o estado fica na borda
+   tracejada, no tachado e na cor */
+.tombo-chip.fora { cursor: not-allowed; border-style: dashed; background: transparent; color: var(--text-2); }
 .tombo-chip.fora > span:first-child { text-decoration: line-through; }
-.tombo-chip-q { font-family: var(--font, inherit); font-size: 11.5px; color: var(--text-3); }
+.tombo-chip-q { font-family: var(--font, inherit); font-size: 11.5px; color: var(--text-2); }
 .tombo-chip.conflito { border-color: var(--red); background: var(--red-bg); color: var(--red-soft); }
 .tombo-chip.conflito .tombo-chip-q { color: var(--red-soft); }
 .tombo-aviso.conflito { color: var(--red-soft); font-weight: 600; }
@@ -3435,3 +3437,36 @@ button, a.btn-link, .pill, .tab {
   .rb-map select { height: 44px; font-size: 16px; }
   .rb-drop { min-height: 130px; }
 }
+
+/* ---------- revisão: alvos de toque, barra do item, aviso do AD ---------- */
+.ad-aviso-ldap { margin-bottom: 12px; }
+@media (max-width: 699px) {
+  /* alvos de toque de pelo menos 44px no celular (o padrão do resto do app) */
+  .tombo-chip, .pend-ver, .kit-chip, .kit-gerenciar, .seg-tombo-op,
+  .parecida .btn-ghost, .juntar-head .link-btn, .juntar-cta .btn-ghost, .juntar-head .btn-ghost { min-height: 44px; }
+  .tombo-chip { height: auto; }
+  .pend-ver { height: auto; }
+  .parecida .btn-ghost { height: auto; }
+  .emp-avatar-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 44px; min-height: 44px; margin: -4px;
+  }
+  .juntar-inverter { width: 44px; height: 44px; }
+  /* barra fixa do item com alteração: a lista de campos alterados numa linha própria, acima dos botões */
+  .drawer-save-row.fixa { flex-wrap: wrap; row-gap: 6px; }
+  .drawer-save-row.fixa .drawer-save-info {
+    flex: 1 1 100%;
+    white-space: normal;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+}
+/* relação de bens: "Ver todos" num sheet largo */
+.sheet .rb-busca { padding: 0 0 12px; border-bottom: none; }
+.sheet .rb-lista { border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+.sheet .rb-nada { padding: 14px 0; }
+.sheet-foot .lev-btn { gap: 6px; text-decoration: none; }
+@media (max-width: 699px) { .sheet-foot .lev-btn { flex: 1 1 auto; justify-content: center; height: 46px; } }
+.rb-ver-todos { font-weight: 600; border-top: 1px solid var(--row-border); }
+@media (max-width: 699px) { .rb-ver-todos { height: 44px; } }
+/* campo com erro e com o foco: a borda continua vermelha (o anel verde do foco não disfarça o erro) */
+.field-input.invalid:focus { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-bg); }

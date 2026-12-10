@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { db, DATA_DIR, FOTOS_DIR, getSetting, setSetting, consolidarWal } from './db.js';
+import { db, DATA_DIR, FOTOS_DIR, getSetting, setSetting, consolidarWal, tirarSegredos } from './db.js';
 import { BACKUPS_DIR } from './paths.js';
 
 export const DIARIOS = 14;
@@ -146,10 +146,12 @@ async function executar(motivo) {
     }
     consolidarWal();
     await db.backup(tmp);
-    // o backup vira um arquivo único (sem -wal) e é conferido antes de substituir o do dia
+    // o backup vira um arquivo único (sem -wal), sem segredos (sessões e senha do AD) e é conferido
+    // antes de substituir o do dia
     const b = new Database(tmp);
     try {
       b.pragma('journal_mode = DELETE');
+      tirarSegredos(b);
       const ok = b.pragma('quick_check', { simple: true });
       if (ok !== 'ok') throw new Error(`a cópia não passou na verificação do SQLite (${ok})`);
     } finally {

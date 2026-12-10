@@ -12,12 +12,16 @@ import {
   destroySession,
   sessionForToken,
   readSessionToken,
+  hashToken,
   setSessionCookie,
   clearSessionCookie,
   requireAuth,
   conferirLimite,
   registrarFalha,
   zerarFalhas,
+  reservarTentativa,
+  liberarTentativa,
+  chavesDeSenha,
   LimiteError,
   ipDe,
   ehLocal,
@@ -225,11 +229,19 @@ function sendXlsx(res, buf, filename) {
  * `user` null (nome inexistente) confere contra um hash falso, para levar o mesmo tempo.
  */
 async function conferirSenha(req, nome, user, senha) {
-  const chaves = [`ip:${ipDe(req)}`, `nome:${normalizeName(nome)}`];
-  conferirLimite(chaves);
-  const ok = user ? await verifyPassword(senha, user.password_hash) : await verifyAgainstNothing(senha);
+  const chaves = chavesDeSenha(req, normalizeName(nome));
+  // reserva ANTES do scrypt (assíncrono): pedidos simultâneos contam como tentativas desde já, e uma
+  // rajada não tem todas as senhas conferidas antes de a primeira falha ser registrada
+  reservarTentativa(chaves);
+  let ok;
+  try {
+    ok = user ? await verifyPassword(senha, user.password_hash) : await verifyAgainstNothing(senha);
+  } finally {
+    liberarTentativa(chaves);
+  }
   if (ok) {
-    zerarFalhas(chaves);
+    // o IP não é zerado: quem divide a rede (NAT) com quem chuta não "limpa" as falhas do outro
+    zerarFalhas(chaves.filter((k) => !k.startsWith('ip:')));
     return true;
   }
   const espera = registrarFalha(chaves);
@@ -276,14 +288,14 @@ api.post(
       });
     }
     if (!ehLocal(req)) {
-      const chaves = [`ip:${ipDe(req)}`];
+      const chaves = [`codigo:${ipDe(req)}`];
       conferirLimite(chaves);
       if (!codigoConfere(req.body?.codigo)) {
         const espera = registrarFalha(chaves);
         if (espera > 0) throw new LimiteError(espera);
         throw new HttpError(
           403,
-          'Código de configuração incorreto. Ele aparece na janela do servidor, onde o app foi iniciado.',
+          'Código de configuração incorreto. Ele aparece na janela do servidor (onde o app foi iniciado) e no registro data/logs/servidor-AAAA-MM.log.',
           { code: 'codigo_invalido' }
         );
       }
@@ -489,7 +501,7 @@ api.patch(
     const hash = await hashPassword(password);
     db.transaction(() => {
       userStmts.setPassword.run(hash, me.id);
-      userStmts.deleteOtherSessions.run(me.id, readSessionToken(req));
+      userStmts.deleteOtherSessions.run(me.id, hashToken(readSessionToken(req) ?? ''));
     })();
     res.json({ ok: true });
   })

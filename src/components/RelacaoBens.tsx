@@ -22,10 +22,36 @@ import { Sheet } from './Sheet';
 
 const ARQUIVO_MAX = 15 * 1024 * 1024;
 const PAGINA = 50;
+/**
+ * Linhas da lista no painel de Relatórios (no celular, cada linha vira um cartão alto: menos linhas); o
+ * resto fica em "Ver todos". O relatório de movimentações vem logo abaixo e não pode ficar telas para baixo.
+ */
+export const NO_PAINEL = 10;
+const NO_PAINEL_CELULAR = 5;
+const CELULAR = '(max-width: 699px)';
+function useCelular() {
+  const [cel, setCel] = useState(() => !!window.matchMedia?.(CELULAR).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(CELULAR);
+    if (!mq) return;
+    const on = () => setCel(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return cel;
+}
 const plural = (n: number, um: string, varios: string) => `${fmtNum(n)} ${n === 1 ? um : varios}`;
 const ORIGEM_LABEL: Record<OrigemRelacao, string> = { suap: 'SUAP', planilha: 'planilha' };
 
 type Filtro = 'nao' | 'encontrados' | 'local' | 'sobrando' | 'emprestados' | 'naoContados';
+const FILTRO_LABEL: Record<Filtro, string> = {
+  nao: 'Não encontrados',
+  encontrados: 'Encontrados',
+  sobrando: 'Sobrando',
+  local: 'Local diferente',
+  emprestados: 'Emprestados agora',
+  naoContados: 'Ainda não contados',
+};
 
 /** Linha da lista: um bem da relação (encontrado ou não) ou um tombo do app que sobra. */
 type Linha =
@@ -56,7 +82,8 @@ export function RelacaoBensPainel({ versao, onAbrirItem, onError, onAviso }: Pai
   const [recarga, setRecarga] = useState(0);
   const [filtro, setFiltro] = useState<Filtro | null>(null);
   const [busca, setBusca] = useState('');
-  const [limite, setLimite] = useState(PAGINA);
+  /** "Ver todos": a lista inteira do filtro num sheet largo */
+  const [verTodos, setVerTodos] = useState(false);
   const [importar, setImportar] = useState(false);
   const onErr = useRef(onError);
   onErr.current = onError;
@@ -100,18 +127,15 @@ export function RelacaoBensPainel({ versao, onAbrirItem, onError, onAviso }: Pai
 
   const termo = normalizeName(busca);
   const filtradas = useMemo(() => (termo ? linhas.filter((l) => textoBusca(l).includes(termo)) : linhas), [linhas, termo]);
-  const mostradas = filtradas.slice(0, limite);
+  const celular = useCelular();
+  const mostradas = filtradas.slice(0, celular ? NO_PAINEL_CELULAR : NO_PAINEL);
 
-  const escolher = (f: Filtro) => {
-    setFiltro(f);
-    setLimite(PAGINA);
-  };
+  const escolher = (f: Filtro) => setFiltro(f);
 
   const importado = (bens: number) => {
     setImportar(false);
     setFiltro(null);
     setBusca('');
-    setLimite(PAGINA);
     setRecarga((n) => n + 1);
     onAviso(`Relação de bens importada · ${plural(bens, 'bem', 'bens')}`);
   };
@@ -209,10 +233,7 @@ export function RelacaoBensPainel({ versao, onAbrirItem, onError, onAviso }: Pai
                 className="search-input"
                 type="search"
                 value={busca}
-                onChange={(e) => {
-                  setBusca(e.target.value);
-                  setLimite(PAGINA);
-                }}
+                onChange={(e) => setBusca(e.target.value)}
                 placeholder="Buscar tombo, descrição ou item"
                 aria-label="Buscar na conferência"
                 autoComplete="off"
@@ -224,26 +245,29 @@ export function RelacaoBensPainel({ versao, onAbrirItem, onError, onAviso }: Pai
           </div>
 
           {mostradas.length > 0 ? (
-            <div className="rb-lista">
-              <div className="rb-row rb-row-head" aria-hidden="true">
-                <span>Tombo</span>
-                <span>Na relação</span>
-                <span>No app</span>
-                <span>Situação</span>
-              </div>
-              {mostradas.map((l) => (
-                <LinhaBem key={l.key} l={l} onAbrirItem={onAbrirItem} />
-              ))}
-            </div>
+            <ListaBens linhas={mostradas} onAbrirItem={onAbrirItem} />
           ) : (
             <div className="rb-nada">{termo ? `Nada com “${busca.trim()}” nesta lista.` : textoVazio(ativo)}</div>
           )}
           {filtradas.length > mostradas.length && (
-            <button type="button" className="rb-mais" onClick={() => setLimite((n) => n + PAGINA)}>
-              Mostrar mais ({fmtNum(filtradas.length - mostradas.length)} restantes)
+            <button type="button" className="rb-mais rb-ver-todos" onClick={() => setVerTodos(true)}>
+              Ver todos ({fmtNum(filtradas.length)})
             </button>
           )}
         </>
+      )}
+
+      {verTodos && (
+        <TodosSheet
+          titulo={FILTRO_LABEL[ativo]}
+          linhas={linhas}
+          buscaInicial={busca}
+          onAbrirItem={(id) => {
+            setVerTodos(false);
+            onAbrirItem(id);
+          }}
+          onClose={() => setVerTodos(false)}
+        />
       )}
 
       {importar && (
@@ -255,6 +279,92 @@ export function RelacaoBensPainel({ versao, onAbrirItem, onError, onAviso }: Pai
         />
       )}
     </section>
+  );
+}
+
+function ListaBens({ linhas, onAbrirItem }: { linhas: Linha[]; onAbrirItem: (id: number) => void }) {
+  return (
+    <div className="rb-lista">
+      <div className="rb-row rb-row-head" aria-hidden="true">
+        <span>Tombo</span>
+        <span>Na relação</span>
+        <span>No app</span>
+        <span>Situação</span>
+      </div>
+      {linhas.map((l) => (
+        <LinhaBem key={l.key} l={l} onAbrirItem={onAbrirItem} />
+      ))}
+    </div>
+  );
+}
+
+/** A lista inteira de um filtro (com busca e "Mostrar mais"), num sheet largo. */
+function TodosSheet({
+  titulo,
+  linhas,
+  buscaInicial,
+  onAbrirItem,
+  onClose,
+}: {
+  titulo: string;
+  linhas: Linha[];
+  buscaInicial: string;
+  onAbrirItem: (id: number) => void;
+  onClose: () => void;
+}) {
+  const [busca, setBusca] = useState(buscaInicial);
+  const [limite, setLimite] = useState(PAGINA);
+  const termo = normalizeName(busca);
+  const filtradas = useMemo(() => (termo ? linhas.filter((l) => textoBusca(l).includes(termo)) : linhas), [linhas, termo]);
+  const mostradas = filtradas.slice(0, limite);
+  return (
+    <Sheet
+      title={`${titulo} · ${fmtNum(linhas.length)}`}
+      sub="Relação de bens × itens cadastrados no app"
+      onClose={onClose}
+      wide
+      escClose
+      footer={
+        <>
+          <a className="lev-btn" href={downloads.conferencia} download>
+            <Icon name="download" size={15} /> Baixar conferência (.xlsx)
+          </a>
+          <div className="sheet-foot-spacer" />
+          <button type="button" className="btn-cancel" onClick={onClose}>Fechar</button>
+        </>
+      }
+    >
+      <div className="rb-busca">
+        <label className="search-wrap">
+          <Icon name="search" />
+          <input
+            className="search-input"
+            type="search"
+            value={busca}
+            onChange={(e) => {
+              setBusca(e.target.value);
+              setLimite(PAGINA);
+            }}
+            placeholder="Buscar tombo, descrição ou item"
+            aria-label="Buscar na lista"
+            autoComplete="off"
+          />
+        </label>
+        <div className="rb-contagem">
+          {termo ? `${fmtNum(filtradas.length)} de ${fmtNum(linhas.length)}` : plural(linhas.length, 'linha', 'linhas')}
+        </div>
+      </div>
+      {mostradas.length > 0 ? (
+        <ListaBens linhas={mostradas} onAbrirItem={onAbrirItem} />
+      ) : (
+        <div className="rb-nada">{`Nada com “${busca.trim()}” nesta lista.`}</div>
+      )}
+      {filtradas.length > mostradas.length && (
+        <button type="button" className="rb-mais" onClick={() => setLimite((n) => n + PAGINA)}>
+          Mostrar mais ({fmtNum(filtradas.length - mostradas.length)} restantes)
+        </button>
+      )}
+    </Sheet>
   );
 }
 

@@ -6,6 +6,8 @@
 // → cabeçalhos, mapeamento sugerido, 10 primeiras linhas e números por coluna; (2) POST /patrimonio/relacao
 // com o MESMO arquivo e o mapeamento escolhido → grava. O arquivo vai cru no corpo (como a foto do item),
 // até 15 MB; o nome e o mapeamento vão na query string.
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import ExcelJS from 'exceljs';
 import express from 'express';
 import { db } from './db.js';
@@ -187,8 +189,18 @@ const ehBinario = (b) => {
 
 const SALVE_COMO = 'Abra no Excel ou no LibreOffice e salve como .xlsx (ou .csv).';
 
-/** Teto do .xlsx DEScompactado (o .xlsx é um zip): um arquivo pequeno que vira gigabytes derrubaria o servidor. */
-export const DESCOMPACTADO_MAX = 300 * 1024 * 1024;
+/**
+ * Teto do .xlsx DEScompactado (o .xlsx é um zip): um arquivo pequeno que vira gigabytes derrubaria o
+ * servidor. Uma relação do SUAP com dezenas de milhares de bens fica bem abaixo disso.
+ */
+export const DESCOMPACTADO_MAX_MB = 60;
+export const DESCOMPACTADO_MAX = DESCOMPACTADO_MAX_MB * 1024 * 1024;
+/**
+ * Teto de células (somando as abas; os textos compartilhados têm o mesmo teto). O exceljs monta a planilha inteira na
+ * memória e o servidor fica ocupado enquanto lê: ~0,7 s para 500 mil células. Acima disso, recusa antes
+ * de abrir (linhas repetidas também contam, cada uma).
+ */
+export const CELULAS_MAX = 500_000;
 
 /**
  * Soma dos tamanhos descompactados declarados no diretório central do zip (sem descompactar nada).
@@ -214,18 +226,89 @@ export function tamanhoDescompactado(buf) {
   return null;
 }
 
+const inflateRaw = promisify(zlib.inflateRaw);
+const msgDescompactada = () =>
+  `Planilha grande demais depois de descompactada (mais de ${DESCOMPACTADO_MAX_MB} MB). Exporte só os bens do setor ou salve como .csv.`;
+const msgCelulas = () =>
+  `A planilha tem células demais para ler aqui (mais de ${CELULAS_MAX.toLocaleString('pt-BR')}). Exporte só os bens do setor, ` +
+  'apague as colunas que não interessam ou salve como .csv.';
+const PADROES_CELULA = ['<c ', '<c>', '<c/'].map((p) => Buffer.from(p));
+const PADROES_LINHA = ['<row ', '<row>'].map((p) => Buffer.from(p));
+const PADROES_TEXTO = ['<si>', '<si '].map((p) => Buffer.from(p));
+const contar = (b, padroes) => {
+  let n = 0;
+  for (const p of padroes) for (let i = b.indexOf(p); i !== -1; i = b.indexOf(p, i + p.length)) n++;
+  return n;
+};
+
+/**
+ * Confere o .xlsx pelo que ele REALMENTE descompacta, não pelo tamanho que o diretório do zip declara
+ * (quem monta o arquivo escreve o que quiser ali): cada entrada é descompactada com teto de saída (no
+ * threadpool, sem travar as outras requisições) e as células e linhas das abas são contadas, antes de o
+ * exceljs abrir. Lança BensError: 413 'arquivo_grande' (descompactado ou células demais), 400
+ * 'linhas_demais' (aba com linhas demais, inclusive repetidas) ou 400 'arquivo_invalido' (zip que não
+ * dá para percorrer). Devolve { descompactado, celulas }.
+ */
+export async function conferirZip(buf) {
+  const invalido = () => new BensError(400, `Não consegui ler esta planilha. ${SALVE_COMO}`, 'arquivo_invalido');
+  let fim = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      fim = i;
+      break;
+    }
+  }
+  if (fim < 0) throw invalido();
+  const n = buf.readUInt16LE(fim + 10);
+  let off = buf.readUInt32LE(fim + 16);
+  let total = 0;
+  let celulas = 0;
+  let textos = 0;
+  for (let k = 0; k < n; k++) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) throw invalido();
+    const metodo = buf.readUInt16LE(off + 10);
+    const compactado = buf.readUInt32LE(off + 20);
+    const nNome = buf.readUInt16LE(off + 28);
+    const local = buf.readUInt32LE(off + 42);
+    const nome = buf.subarray(off + 46, off + 46 + nNome).toString('utf8');
+    off += 46 + nNome + buf.readUInt16LE(off + 30) + buf.readUInt16LE(off + 32);
+    if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw invalido();
+    const ini = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (ini + compactado > buf.length) throw invalido();
+    const dados = buf.subarray(ini, ini + compactado);
+    const resta = DESCOMPACTADO_MAX - total;
+    let saida;
+    if (metodo === 0) saida = dados;
+    else if (metodo === 8) {
+      try {
+        saida = await inflateRaw(dados, { maxOutputLength: Math.max(1, resta) });
+      } catch (err) {
+        if (err?.code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError) throw new BensError(413, msgDescompactada(), 'arquivo_grande');
+        throw invalido();
+      }
+    } else throw invalido();
+    if (saida.length > resta) throw new BensError(413, msgDescompactada(), 'arquivo_grande');
+    total += saida.length;
+    if (/^xl\/worksheets\/[^/]+\.xml$/i.test(nome)) {
+      if (contar(saida, PADROES_LINHA) > LINHAS_MAX + CABECALHO_BUSCA) {
+        throw new BensError(400, msgLinhasDemais(), 'linhas_demais', { limite: LINHAS_MAX });
+      }
+      celulas += contar(saida, PADROES_CELULA);
+    } else if (/^xl\/sharedStrings\.xml$/i.test(nome)) textos = contar(saida, PADROES_TEXTO);
+    // textos compartilhados: cada um é de ao menos uma célula, então o mesmo teto vale para eles
+    if (celulas > CELULAS_MAX || textos > CELULAS_MAX) throw new BensError(413, msgCelulas(), 'arquivo_grande');
+  }
+  return { descompactado: total, celulas, textos };
+}
+
 async function lerXlsx(buf, abaPedida) {
   if (buf.subarray(0, 120).toString('latin1').includes('opendocument')) {
     throw new BensError(400, `Planilha do LibreOffice (.ods) não é lida aqui. ${SALVE_COMO}`, 'formato_nao_suportado');
   }
+  // o que o zip declara (rápido) e depois o que ele de fato descompacta (o declarado pode ser mentira)
   const t = tamanhoDescompactado(buf);
-  if (t != null && t > DESCOMPACTADO_MAX) {
-    throw new BensError(
-      413,
-      'Planilha grande demais depois de descompactada (mais de 300 MB). Exporte só os bens do setor ou salve como .csv.',
-      'arquivo_grande'
-    );
-  }
+  if (t != null && t > DESCOMPACTADO_MAX) throw new BensError(413, msgDescompactada(), 'arquivo_grande');
+  await conferirZip(buf);
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(buf);
@@ -685,12 +768,13 @@ function outrasColunas(original, mapeadas) {
 /**
  * Compara a relação vigente com os tombos dos itens (1º campo de cada linha de Patrimônios, pela mesma
  * chave: chaveConferencia). Encontrado = o tombo está em algum item; não encontrado = só na relação;
- * sobrando = só no app. Com levantamento aberto, diz se o item do bem já foi contado nele.
+ * sobrando = só no app. Com levantamento aberto, diz se o item do bem já foi contado nele. `levId`: o
+ * levantamento a considerar (a planilha do encerramento passa o dela, já marcada como encerrada).
  */
-export function conferencia() {
+export function conferencia({ levId = null } = {}) {
   const imp = q.vigente.get();
   const importacoes = q.historico.all().map(resumoImportacao);
-  const lev = openLevantamento();
+  const lev = levId != null ? stmts.levById.get(levId) ?? null : openLevantamento();
   if (!imp) return { relacao: null, importacoes, resumo: null, levantamento: null, encontrados: [], naoEncontrados: [], sobrando: [] };
 
   const relacao = importacaoRow(imp);
@@ -797,9 +881,13 @@ export function conferencia() {
   };
 }
 
-/** Para a planilha do levantamento: a conferência no momento (null sem relação importada). */
-export function conferenciaParaPlanilha() {
-  const c = conferencia();
+/**
+ * Para a planilha do levantamento `levId`: a conferência no momento (null sem relação importada). O
+ * levantamento vai explícito: no encerramento ele já está com closed_at gravado (mesma transação), e
+ * "Contado no levantamento" precisa continuar saindo na planilha congelada.
+ */
+export function conferenciaParaPlanilha(levId) {
+  const c = conferencia({ levId });
   return c.relacao ? c : null;
 }
 

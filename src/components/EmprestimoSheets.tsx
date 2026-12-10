@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { AdConfig, Emprestimo, EmprestimoEvento, EmprestimoLinha, HistoricoPessoa, Item, Kit, PendenciaRecusa, Pessoa, TipoPessoa } from '../types';
 import {
   ESTADO_EMPRESTIMO,
@@ -302,6 +302,17 @@ function ErroVisivel({ erro }: { erro: string }) {
 /** Computador com mouse (onde fica o leitor USB): o campo de leitura pode ganhar o foco sem abrir teclado. */
 const temMouse = () => !!window.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
+/**
+ * Foco no campo de leitura, a menos que a pessoa já esteja digitando em outro campo (ex.: clicou em
+ * "Defeito" e logo na Observação): o foco só sai de um botão (ou de lugar nenhum), nunca de outro campo.
+ */
+const focarSeLivre = (campo: HTMLInputElement | null) => {
+  const a = document.activeElement as HTMLElement | null;
+  if (!campo || a === campo) return;
+  if (a && a !== document.body && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  campo.focus();
+};
+
 const primeiroNome = (nome: string) => nome.trim().split(/\s+/)[0] ?? nome;
 
 // ------------------------------------------------------------------ novo empréstimo
@@ -347,8 +358,11 @@ export function NovoEmprestimoSheet({
   onKits,
   onKitSalvo,
   onClose,
+  fecharRef,
 }: {
   items: Item[];
+  /** o App guarda aqui o "fechar" do sheet (o Esc pergunta antes de descartar, como o Cancelar) */
+  fecharRef?: MutableRefObject<(() => void) | null>;
   /** empréstimos (para saber quais tombos já estão fora, e com quem) */
   emprestimos: Emprestimo[];
   /** kits de empréstimo: atalhos que põem vários itens na lista de uma vez */
@@ -420,14 +434,27 @@ export function NovoEmprestimoSheet({
   const [scan, setScan] = useState(false);
   /** kits tocados/bipados (o nome vai para o empréstimo; o servidor ignora o kit cujos itens saíram todos da lista) */
   const [kitsUsados, setKitsUsados] = useState<number[]>([]);
+  const kitsUsadosRef = useRef(kitsUsados);
   /** "Salvar como kit": nome digitado (null = fechado) */
   const [nomeKit, setNomeKit] = useState<string | null>(null);
   const [erroKit, setErroKit] = useState('');
   const [busyKit, setBusyKit] = useState(false);
 
   useEffect(() => {
-    buscaRef.current?.focus();
+    // já com a pessoa (aberto pelo histórico dela): o foco vai direto para o campo de leitura
+    if (!pessoa) buscaRef.current?.focus();
+    else if (temMouse()) itemRef.current?.focus();
+    // só na abertura
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /**
+   * Devolve o foco ao campo "Adicionar item" (computador com leitor USB): depois de escolher a pessoa,
+   * tocar num kit etc., a próxima leitura da pistola cai no campo, e não num botão (o Enter repetiria o
+   * botão) nem no nada.
+   */
+  const focarLeitura = () => {
+    if (temMouse()) requestAnimationFrame(() => focarSeLivre(itemRef.current));
+  };
   // a cada leitura, o campo (com o aviso) fica à vista: as linhas novas o empurram para baixo
   useEffect(() => {
     if (bip) itemRef.current?.closest('.item-add')?.scrollIntoView({ block: 'nearest' });
@@ -446,6 +473,9 @@ export function NovoEmprestimoSheet({
     setJustificativa('');
     setRepetirAviso('');
     setErro('');
+    // a busca (ou o botão da pessoa) some quando ela é escolhida: o foco não pode ir para o nada
+    if (p) focarLeitura();
+    else requestAnimationFrame(() => buscaRef.current?.focus());
   };
   // mudou o cadastro à mão: a recusa anterior era de outra pessoa
   useEffect(() => {
@@ -587,6 +617,7 @@ export function NovoEmprestimoSheet({
    * tem unidade em uso suficiente entra só com o que há (ou fica de fora) e é avisado, sem travar o resto.
    */
   const adicionarKit = (kit: Kit) => {
+    const deNovo = kitsUsadosRef.current.includes(kit.id) && kit.itens.some((x) => linhasRef.current.some((l) => l.itemId === x.itemId));
     let atuais = linhasRef.current;
     const ids: number[] = [];
     const fora: string[] = [];
@@ -614,13 +645,22 @@ export function NovoEmprestimoSheet({
           : [...atuais, { itemId: it.id, qtd: String(n), tombos: [], tombosLivre: '' }];
     }
     trocarLinhas(atuais);
-    if (ids.length) setKitsUsados((u) => (u.includes(kit.id) ? u : [...u, kit.id]));
+    if (ids.length && !kitsUsadosRef.current.includes(kit.id)) {
+      kitsUsadosRef.current = [...kitsUsadosRef.current, kit.id];
+      setKitsUsados(kitsUsadosRef.current);
+    }
     const total = kit.itens.length;
+    // o mesmo kit outra vez soma mais um: a mensagem diz isso e mostra como ficou
+    const comoFicou = ids
+      .map((id) => `${itemOf(id)?.name ?? `Item nº ${id}`} ${atuais.find((l) => l.itemId === id)?.qtd ?? ''}`.trim())
+      .join(', ');
     const titulo = !ids.length
       ? `Kit ${kit.nome}: nada disponível agora`
-      : fora.length
-        ? `Kit ${kit.nome}: ${ids.length} de ${total} ${total === 1 ? 'item' : 'itens'} na lista`
-        : `Kit ${kit.nome}: ${total} ${total === 1 ? 'item' : 'itens'} na lista`;
+      : deNovo
+        ? `Kit ${kit.nome} somado de novo${fora.length ? ` (${ids.length} de ${total} ${total === 1 ? 'item' : 'itens'})` : ''}: ${comoFicou}`
+        : fora.length
+          ? `Kit ${kit.nome}: ${ids.length} de ${total} ${total === 1 ? 'item' : 'itens'} na lista`
+          : `Kit ${kit.nome}: ${total} ${total === 1 ? 'item' : 'itens'} na lista`;
     avisar(fora.length === 0, titulo, ids, fora);
   };
   // aberto pela etiqueta/QR do kit (ou "Emprestar" na tela de kits): o kit já entra na lista
@@ -720,6 +760,16 @@ export function NovoEmprestimoSheet({
     setBip(null);
   };
   const dirty = !!pessoa || linhas.length > 0 || !!manual;
+  // mudou algo desde que abriu (o item ou a pessoa que já vieram preenchidos não contam): Cancelar, ✕ e Esc
+  // perguntam antes de descartar
+  const retrato = JSON.stringify([pessoa?.nome ?? null, manual, linhas, responsavel?.nome ?? null, finalidade.trim(), justificativa.trim(), nomeKit]);
+  const retratoInicial = useRef(retrato);
+  const alterado = retrato !== retratoInicial.current;
+  const fechar = () => {
+    if (alterado && !window.confirm('Descartar este empréstimo? A pessoa e os itens escolhidos não serão guardados.')) return;
+    onClose();
+  };
+  if (fecharRef) fecharRef.current = fechar;
 
   // "Salvar como kit": 2+ itens diferentes na lista e nenhum kit com exatamente estes itens e quantidades
   const juntos = juntarLinhas(linhas).map((l) => ({ itemId: l.itemId, qtd: Math.max(1, l.qtd) }));
@@ -735,8 +785,10 @@ export function NovoEmprestimoSheet({
       const k = await api.criarKit({ nome, descricao: '', itens: juntos });
       onKitSalvo(k);
       // o kit novo é exatamente esta lista: o empréstimo passa a sair "do kit X" (e não dos que ajudaram a montá-la)
+      kitsUsadosRef.current = [k.id];
       setKitsUsados([k.id]);
       setNomeKit(null);
+      focarLeitura();
       avisar(true, `Kit "${k.nome}" salvo: aparece nos atalhos acima (e em Empréstimos → Kits)`);
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) onAuthError(err);
@@ -812,12 +864,12 @@ export function NovoEmprestimoSheet({
     <Sheet
       title="Novo empréstimo"
       sub="Para quem, o quê e até quando"
-      onClose={onClose}
+      onClose={fechar}
       dirty={dirty}
       wide
       footer={
         <>
-          <button type="button" className="btn-cancel" onClick={onClose}>Cancelar</button>
+          <button type="button" className="btn-cancel" onClick={fechar}>Cancelar</button>
           <div className="sheet-foot-spacer" />
           <button type="button" className={`btn-save${temAtraso ? ' warn' : ''}`} disabled={busy || bloqueado} onClick={salvar}>
             {temAtraso && !busy && <Icon name={bloqueado ? 'lock' : 'alert'} size={16} />}
@@ -838,6 +890,15 @@ export function NovoEmprestimoSheet({
               <button type="button" className="link-btn" onClick={() => setManual(null)}>Voltar para a busca</button>
             </div>
             <input className="field-input" value={manual.nome} onChange={(e) => setManual({ ...manual, nome: e.target.value })} placeholder="Nome completo *" maxLength={120} autoFocus />
+            {/* logo abaixo do nome: à vista enquanto se digita (no celular, com o teclado aberto) */}
+            <ParecidasBox
+              dados={{ nome: manual.nome, tipo: manual.tipo, setor: manual.setor, matricula: manual.matricula, email: manual.email }}
+              onUsar={(p) => {
+                setManual(null);
+                setPessoa(p);
+              }}
+              onAuthError={onAuthError}
+            />
             <div className="seg-big seg-4">
               {TIPO_PESSOA.map((t) => (
                 <button key={t.value} type="button" className={manual.tipo === t.value ? 'active' : ''} onClick={() => setManual({ ...manual, tipo: t.value })}>
@@ -851,14 +912,6 @@ export function NovoEmprestimoSheet({
               <input className="field-input" type="email" value={manual.email} onChange={(e) => setManual({ ...manual, email: e.target.value })} placeholder="E-mail" maxLength={160} />
               <input className="field-input" type="tel" value={manual.telefone} onChange={(e) => setManual({ ...manual, telefone: e.target.value })} placeholder="Telefone" maxLength={40} />
             </div>
-            <ParecidasBox
-              dados={{ nome: manual.nome, tipo: manual.tipo, setor: manual.setor, matricula: manual.matricula, email: manual.email }}
-              onUsar={(p) => {
-                setManual(null);
-                setPessoa(p);
-              }}
-              onAuthError={onAuthError}
-            />
           </div>
         ) : (
           <div className="pessoa-busca">
@@ -925,7 +978,13 @@ export function NovoEmprestimoSheet({
             <PendenciasFaixa hist={hist} onVerEmprestimo={onVerEmprestimo} onVerHistorico={() => onVerPessoa(hist.pessoa.id)} />
           )}
           {temAtraso && regra && (
-            <RegraPendencia modo={regra.modo} podeLiberar={regra.podeLiberar} justificativa={justificativa} onJustificativa={setJustificativa} />
+            <RegraPendencia
+              modo={regra.modo}
+              podeLiberar={regra.podeLiberar}
+              justificativa={justificativa}
+              onJustificativa={setJustificativa}
+              focar={liberar && temMouse()}
+            />
           )}
         </div>
         {repetir && linhas.length === 0 && (pessoa || recusa) && (
@@ -976,7 +1035,10 @@ export function NovoEmprestimoSheet({
                   key={k.id}
                   type="button"
                   className={`kit-chip${usado ? ' usado' : ''}`}
-                  onClick={() => adicionarKit(k)}
+                  onClick={() => {
+                    adicionarKit(k);
+                    focarLeitura();
+                  }}
                   title={`${resumoKit(k, items)}${usado ? ' — tocar de novo soma mais um kit' : ''}`}
                 >
                   <Icon name={usado ? 'check' : 'kit'} size={15} />
@@ -1103,6 +1165,7 @@ export function NovoEmprestimoSheet({
                   className="item-sug tombo"
                   onClick={() => {
                     if (adicionarPorCodigo(itemBusca)) setItemBusca('');
+                    focarLeitura();
                   }}
                 >
                   <Icon name="scan" size={16} />
@@ -1117,7 +1180,15 @@ export function NovoEmprestimoSheet({
                 </button>
               )}
               {sugestoesItens.filter((it) => it.id !== sugestaoTombo?.item?.id).map((it) => (
-                <button key={it.id} type="button" className="item-sug" onClick={() => adicionarItem(it)}>
+                <button
+                  key={it.id}
+                  type="button"
+                  className="item-sug"
+                  onClick={() => {
+                    adicionarItem(it);
+                    focarLeitura();
+                  }}
+                >
                   <Icon name={categoryIcon(it.category)} size={16} />
                   <span className="item-sug-nome">{it.name}</span>
                   <span className="item-sug-disp">{it.qty} {it.unit} disponíveis</span>
@@ -1131,6 +1202,7 @@ export function NovoEmprestimoSheet({
                   onClick={() => {
                     adicionarKit(k);
                     setItemBusca('');
+                    focarLeitura();
                   }}
                 >
                   <Icon name="kit" size={16} />
@@ -1191,7 +1263,7 @@ export function NovoEmprestimoSheet({
               <button type="button" className="btn-secondary" disabled={busyKit || !nomeKit.trim()} onClick={salvarKit}>
                 {busyKit ? 'Salvando…' : 'Salvar kit'}
               </button>
-              <button type="button" className="link-btn" onClick={() => setNomeKit(null)}>Cancelar</button>
+              <button type="button" className="link-btn" onClick={() => setNomeKit(null)}>Não salvar kit</button>
             </div>
             {erroKit && <div className="field-hint err" role="alert">{erroKit}</div>}
           </div>
@@ -1539,12 +1611,19 @@ export function DevolverSheet({
     setErro('');
   };
   const set = (id: number, k: 'ok' | 'defeito' | 'perdido', val: string) => trocar({ ...vRef.current, [id]: { ...vRef.current[id], [k]: val } });
-  const setTombo = (id: number, t: string, e: EstadoTombo) =>
+  /** o foco volta ao campo de leitura (computador com leitor USB): a próxima leitura não aperta o botão tocado */
+  const focarLeitura = () => {
+    if (temMouse()) requestAnimationFrame(() => focarSeLivre(bipRef.current));
+  };
+  const setTombo = (id: number, t: string, e: EstadoTombo) => {
     trocar({ ...vRef.current, [id]: { ...vRef.current[id], tombos: { ...vRef.current[id].tombos, [t]: e } } });
+    focarLeitura();
+  };
   const tudoBom = () => {
     trocar(estadoDevolucao(abertas, true));
     setModo('padrao');
     setBip(null);
+    focarLeitura();
   };
   const rowsDe = (itemId: number) => parsePatrimonios(items.find((i) => i.id === itemId)?.patrimonios ?? '');
   const serieDe = (itemId: number, t: string) => acharPatrimonio(rowsDe(itemId), t)?.serie ?? '';
@@ -1552,6 +1631,12 @@ export function DevolverSheet({
   /** está tudo como "Tudo voltou em ordem" (o botão aparece marcado) */
   const tudoOk = JSON.stringify(v) === JSON.stringify(estadoDevolucao(abertas, true));
   const marcadosDe = (d: DevLinha) => Object.values(d.tombos).filter((e) => e !== 'fora').length;
+  /** leu, marcou ou escreveu algo: tocar fora não fecha, e Cancelar / ✕ / Esc perguntam antes */
+  const dirty = modo === 'bipar' || !tudoOk || !!obs.trim();
+  const fechar = () => {
+    if (dirty && !window.confirm('Descartar a devolução em andamento? O que foi lido ou marcado não será registrado.')) return;
+    onClose();
+  };
 
   /**
    * Leitura do que voltou (pistola + Enter, foto): tombo → aquele tombo, bom, na linha certa; etiqueta
@@ -1671,11 +1756,12 @@ export function DevolverSheet({
     <Sheet
       title="Registrar devolução"
       sub={`#${emp.id} · ${emp.pessoa.nome}`}
-      onClose={onClose}
+      onClose={fechar}
+      dirty={dirty}
       escClose
       footer={
         <>
-          <button type="button" className="btn-cancel" onClick={onClose}>Cancelar</button>
+          <button type="button" className="btn-cancel" onClick={fechar}>Cancelar</button>
           <div className="sheet-foot-spacer" />
           <button type="button" className="btn-save" disabled={busy} onClick={salvar}>
             {busy ? 'Salvando…' : 'Confirmar devolução'}
@@ -2013,7 +2099,7 @@ export function AdConfigSheet({ onClose, onAuthError }: { onClose: () => void; o
         <div className="ad-suspenso" role="status">{salvo.suspenso}</div>
       )}
       {semTls && (
-        <div className="reg-notice" role="note">
+        <div className="reg-notice ad-aviso-ldap" role="note">
           Endereço <b>ldap://</b> (sem TLS): a senha da conta de serviço trafega sem criptografia na rede; prefira{' '}
           <b>ldaps://</b> (porta 636).
         </div>

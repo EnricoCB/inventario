@@ -62,16 +62,17 @@ export function kitRow(k) {
 export const listarKits = () => q.ativos.all().map(kitRow).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
 /**
- * Kits citados num empréstimo novo → { nome, detalhe } para gravar. Só valem os kits com pelo menos um
+ * Kits citados num empréstimo novo → { nome, detalhe, ids } para gravar. Só valem os kits com pelo menos um
  * item entre as linhas do empréstimo (tirou tudo do kit = não veio dele). detalhe vai para o evento
  * "Saiu": "kit Notebook completo (sem Carregador)" quando faltou algo do kit.
  * qtdPorItem: Map itemId → quantidade emprestada.
  */
 export function kitsDoEmprestimo(ids, qtdPorItem) {
-  if (!Array.isArray(ids)) return { nome: '', detalhe: '' };
+  if (!Array.isArray(ids)) return { nome: '', detalhe: '', ids: [] };
   const vistos = new Set();
   const nomes = [];
   const partes = [];
+  const usados = [];
   for (const raw of ids.slice(0, KITS_POR_EMPRESTIMO)) {
     const id = Number.parseInt(raw, 10);
     if (!(id > 0) || vistos.has(id)) continue;
@@ -84,9 +85,10 @@ export function kitsDoEmprestimo(ids, qtdPorItem) {
       .filter((x) => (qtdPorItem.get(x.itemId) ?? 0) < x.qtd)
       .map((x) => stmts.itemById.get(x.itemId)?.name ?? `item nº ${x.itemId}`);
     nomes.push(k.nome);
+    usados.push(k.id);
     partes.push(`kit ${k.nome}${faltou.length ? ` (sem ${faltou.join(', ')})` : ''}`);
   }
-  return { nome: nomes.join(' + '), detalhe: partes.join(' · ') };
+  return { nome: nomes.join(' + '), detalhe: partes.join(' · '), ids: usados };
 }
 
 // ---------------------------------------------------------------- rotas
