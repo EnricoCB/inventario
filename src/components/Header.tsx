@@ -48,6 +48,8 @@ interface Props {
   orgName: string;
   onMembros: () => void;
   onTrocarSenha: () => void;
+  /** computador: lista de atalhos do teclado */
+  onAtalhos?: () => void;
   onNomeSetor: () => void;
   onBackup: () => void;
   /** backup falhou ou atrasado: marca o avatar e o item "Backup" do menu */
@@ -151,7 +153,8 @@ export function Header(p: Props) {
       type="button"
       className={`tab${p.view === v ? ' active' : ''}`}
       aria-current={p.view === v ? 'page' : undefined}
-      title={recolhido ? label : undefined}
+      data-tip={recolhido ? label : undefined}
+      aria-label={recolhido ? label : undefined}
       onClick={() => p.onView(v)}
     >
       <Icon name={icon} />
@@ -177,20 +180,21 @@ export function Header(p: Props) {
           onClick={alternarMenu}
           aria-expanded={!recolhido}
           aria-label={recolhido ? 'Abrir menu' : 'Recolher menu'}
-          title={`${recolhido ? 'Abrir menu' : 'Recolher menu'} (Ctrl+B)`}
+          data-tip={recolhido ? 'Abrir menu  Ctrl+B' : undefined}
+          title={recolhido ? undefined : 'Recolher menu (Ctrl+B)'}
         >
           <Icon name="panel" size={16} />
           <span className="menu-toggle-txt">Recolher menu</span>
         </button>
         {p.view === 'emprestimos' ? (
           podeEmprestar && (
-            <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo} title={recolhido ? 'Novo empréstimo' : undefined}>
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onNovoEmprestimo} aria-label={recolhido ? 'Novo empréstimo' : undefined} data-tip={recolhido ? 'Novo empréstimo  Alt+N' : undefined}>
               <Icon name="plus" /> <span className="cta-txt">Novo empréstimo</span>
             </button>
           )
         ) : (
           podeRegistrar && (
-            <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar} title={recolhido ? 'Registrar item' : undefined}>
+            <button type="button" className="btn-primary sidebar-cta" onClick={p.onRegistrar} aria-label={recolhido ? 'Registrar item' : undefined} data-tip={recolhido ? 'Registrar item  Alt+N' : undefined}>
               <Icon name="plus" /> <span className="cta-txt">Registrar item</span>
             </button>
           )
@@ -284,6 +288,7 @@ export function Header(p: Props) {
                 ['Kits de empréstimo', p.onKits, 'kit', true],
                 ['Regras de empréstimo', p.onRegras, 'shield', perm.pode('emprestimo.regras')],
                 ['Backup', p.onBackup, 'server', perm.pode('backup.ver')],
+                ['Atalhos do teclado', p.onAtalhos ?? (() => {}), 'list', !!p.onAtalhos && window.matchMedia('(pointer: fine)').matches],
               ] as const
             ).filter((m) => m[3]).map(([label, fn, icon]) => (
               <button

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, cursorDe, downloads } from './api';
+import { api, ApiError, cursorDe, downloads, ouvirCarregando } from './api';
 import type { EstadoPayload, ItemPatch, LinhaDevolucao, LoteAcao, NovoEmprestimo } from './api';
 import type { Acao, BackupStatus, Emprestimo, Item, Kit, Lev, LevAtual, Movement, PerfilInfo, Pessoa, User } from './types';
 import {
@@ -38,6 +38,7 @@ import {
 } from './components/EmprestimoSheets';
 import { resolverCodigo, vibrarLeitura } from './codigos';
 import { Exit, useClosing } from './components/Motion';
+import { Sheet } from './components/Sheet';
 import { RelatoriosView, type ShowFilter } from './components/RelatoriosView';
 import { QtyPopover } from './components/QtyPopover';
 import { RegistrarSheet, type RegistroRequest, type RegistroResult } from './components/RegistrarSheet';
@@ -60,7 +61,7 @@ const LS_LAYOUT = 'estoque.visualizacao';
 const LS_GROUP = 'estoque.agrupar';
 
 type ToastAction = { label: string; run: () => void };
-type ToastState = { msg: string; action?: ToastAction; key: number };
+type ToastState = { msg: string; action?: ToastAction; key: number; ms: number };
 
 function ToastView({ t }: { t: ToastState }) {
   const closing = useClosing();
@@ -72,9 +73,40 @@ function ToastView({ t }: { t: ToastState }) {
           {t.action.label}
         </button>
       )}
+      {/* quanto tempo ainda dá para desfazer */}
+      {t.action && <span className="toast-bar" style={{ animationDuration: `${t.ms}ms` }} aria-hidden="true" />}
     </div>
   );
 }
+
+/** Barrinha no topo enquanto o servidor responde (só aparece se demorar mais que 250 ms). */
+function BarraCarregando() {
+  const [vis, setVis] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const off = ouvirCarregando((n) => {
+      clearTimeout(t);
+      if (n > 0) t = setTimeout(() => setVis(true), 250);
+      else setVis(false);
+    });
+    return () => {
+      clearTimeout(t);
+      off();
+    };
+  }, []);
+  return <div className={`barra-carregando${vis ? ' on' : ''}`} aria-hidden="true" />;
+}
+
+const ATALHOS: [string, string][] = [
+  ['/', 'Buscar'],
+  ['Alt + 1', 'Estoque'],
+  ['Alt + 2', 'Empréstimos'],
+  ['Alt + 3', 'Relatórios'],
+  ['Alt + N', 'Registrar item / Novo empréstimo'],
+  ['Ctrl + B', 'Recolher ou abrir o menu'],
+  ['Esc', 'Fechar o painel de cima'],
+  ['?', 'Ver estes atalhos'],
+];
 
 function useIsMobile() {
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 699px)').matches);
@@ -160,6 +192,8 @@ export default function App() {
   const [orgName, setOrgName] = useState('');
 
   const [view, setView] = useState<View>('estoque');
+  const [atalhos, setAtalhos] = useState(false);
+  const atalhoRef = useRef<{ ir: (v: View) => void; novo: () => void }>({ ir: () => {}, novo: () => {} });
   const viewRef = useRef(view);
   viewRef.current = view;
   const [search, setSearch] = useState('');
@@ -253,8 +287,9 @@ export default function App() {
   /** Aviso rápido embaixo. Com `action` (ex.: Desfazer), fica mais tempo e ganha um botão. */
   const toast = useCallback((msg: string, ms = 2400, action?: ToastAction) => {
     clearTimeout(toastTimer.current);
-    setToastMsg({ msg, action, key: Date.now() });
-    toastTimer.current = setTimeout(() => setToastMsg(null), action ? Math.max(ms, 6000) : ms);
+    const dura = action ? Math.max(ms, 6000) : ms;
+    setToastMsg({ msg, action, key: Date.now(), ms: dura });
+    toastTimer.current = setTimeout(() => setToastMsg(null), dura);
   }, []);
 
   /** Pode fechar (ou trocar) o drawer? Com alteração não salva, pergunta antes de descartar. */
@@ -617,6 +652,22 @@ export default function App() {
         searchRef.current?.focus();
       }
       if (e.key === 'Escape') closeTop.current();
+      if (typing || e.ctrlKey || e.metaKey) return;
+      if (e.key === '?' && !document.querySelector('.sheet-backdrop')) {
+        e.preventDefault();
+        setAtalhos(true);
+      }
+      if (e.altKey && !e.shiftKey) {
+        // e.code: Alt+1 no teclado ABNT também chega como Digit1
+        const alvo = ({ Digit1: 'estoque', Digit2: 'emprestimos', Digit3: 'relatorios' } as Record<string, View>)[e.code];
+        if (alvo && !document.querySelector('.sheet-backdrop')) {
+          e.preventDefault();
+          atalhoRef.current.ir(alvo);
+        } else if (e.code === 'KeyN' && !document.querySelector('.sheet-backdrop')) {
+          e.preventDefault();
+          atalhoRef.current.novo();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1148,8 +1199,15 @@ export default function App() {
     [podeFecharDrawer]
   );
 
+  // cada seção lembra onde estava a rolagem; ao voltar, a página aparece no mesmo ponto
+  const rolagem = useRef<Partial<Record<View, number>>>({});
   const goView = useCallback(
     (v: View) => {
+      if (v !== viewRef.current) {
+        rolagem.current[viewRef.current] = window.scrollY;
+        const y = rolagem.current[v] ?? 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: y })));
+      }
       setView(v);
       if (v === 'emprestimos') reloadLight().catch(quietError);
       // Relatórios busca o próprio período ao abrir
@@ -1157,6 +1215,10 @@ export default function App() {
     },
     [reloadLevs, reloadLight, quietError]
   );
+  atalhoRef.current = {
+    ir: goView,
+    novo: () => (viewRef.current === 'emprestimos' ? openNovoEmp() : openRegistrar()),
+  };
 
   /** Código lido na tela Estoque (foto, digitado, QR do app ou pistola): abre o item ou filtra a lista. */
   const abrirCodigoNoEstoque = useCallback(
@@ -1568,6 +1630,7 @@ export default function App() {
           orgName={orgName}
           onMembros={() => setUserModal('membros')}
           onTrocarSenha={() => setUserModal('senha')}
+          onAtalhos={() => setAtalhos(true)}
           onNomeSetor={() => setUserModal('setor')}
           onBackup={() => setUserModal('backup')}
           backupAviso={backup?.aviso ?? null}
@@ -2142,6 +2205,29 @@ export default function App() {
 
         <Exit show={!!toastMsg} ms={160}>
           {toastMsg && <ToastView key={toastMsg.key} t={toastMsg} />}
+        </Exit>
+        <BarraCarregando />
+        <Exit show={atalhos}>
+          <Sheet
+            title="Atalhos do teclado"
+            sub="No computador, fora dos campos de texto"
+            onClose={() => setAtalhos(false)}
+            escClose
+            footer={
+              <button type="button" className="btn-cancel" onClick={() => setAtalhos(false)}>
+                Fechar
+              </button>
+            }
+          >
+            <dl className="atalhos">
+              {ATALHOS.map(([k, d]) => (
+                <div key={k} className="atalho">
+                  <dt>{k.split(' + ').map((x, n) => <kbd key={n}>{x}</kbd>)}</dt>
+                  <dd>{d}</dd>
+                </div>
+              ))}
+            </dl>
+          </Sheet>
         </Exit>
       </div>
 

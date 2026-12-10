@@ -14,11 +14,29 @@ export class ApiError extends Error {
   }
 }
 
+// ---- requisições em andamento: a barrinha de progresso no topo da tela ouve isto ----
+let emAndamento = 0;
+const ouvintes = new Set<(n: number) => void>();
+export function ouvirCarregando(fn: (n: number) => void) {
+  ouvintes.add(fn);
+  return () => void ouvintes.delete(fn);
+}
+const avisar = (d: number) => {
+  emAndamento = Math.max(0, emAndamento + d);
+  ouvintes.forEach((fn) => fn(emAndamento));
+};
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
-    ...options,
-  });
+  avisar(1);
+  let res!: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+      ...options,
+    });
+  } finally {
+    avisar(-1);
+  }
   let body: unknown = null;
   try {
     body = await res.json();
