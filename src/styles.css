@@ -3578,3 +3578,4 @@ kbd {
   .barra-carregando.on { animation: none; background: var(--brand); }
   .toast-bar { display: none; }
 }
+.sidebar.recolhido { z-index: 30; }
