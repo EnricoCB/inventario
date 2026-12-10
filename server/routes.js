@@ -52,6 +52,7 @@ import {
   perfilLabel,
   pode,
   qualquerPerfil,
+  restringirBalcao,
   usuarioPublico,
 } from './permissoes.js';
 
@@ -351,6 +352,7 @@ api.post('/auth/logout', (req, res) => {
 // ---------- daqui para baixo, só autenticado ----------
 
 api.use(requireAuth);
+api.use(restringirBalcao);
 
 // ---------- usuários ----------
 
@@ -362,7 +364,7 @@ api.get('/users', (_req, res) => {
 /** Perfil do corpo: ausente → padrão (técnico); fora da lista → 400. */
 function parseRole(v, fallback = PERFIL_PADRAO) {
   if (v === undefined || v === null || v === '') return fallback;
-  if (!PERFIL_IDS.includes(v)) throw new HttpError(400, 'Perfil inválido (administrador, técnico, bolsista ou só consulta)', { code: 'perfil_invalido' });
+  if (!PERFIL_IDS.includes(v)) throw new HttpError(400, 'Perfil inválido (administrador, técnico, bolsista, só consulta ou balcão)', { code: 'perfil_invalido' });
   return v;
 }
 

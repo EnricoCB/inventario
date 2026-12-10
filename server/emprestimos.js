@@ -3,7 +3,7 @@
 // voltam para "em uso" ou "com defeito" na devolução; o total do item continua contando o que está fora.
 import { db, getSetting, setSetting } from './db.js';
 import { stmts, itemRow, recordMovement, UNDO_MS } from './model.js';
-import { pode } from './permissoes.js';
+import { ehBalcao, pode } from './permissoes.js';
 import { adConfig, adConfigurado, adSuspensoMotivo, buscarADComAviso, explicarErroAd, mudancaTravada, salvarAdConfig, testarAD } from './ad.js';
 import { acharPatrimonio, anotarPatrimonio, chaveTombo, listaTombos, normalizeName, parsePatrimonios, problemaPatrimonio, rotuloPatrimonio } from './normalize.js';
 import { kitsDoEmprestimo } from './kits.js';
@@ -657,6 +657,9 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     h(async (req, res) => {
       const termo = String(req.query.q ?? '').trim().slice(0, 80);
       const key = normalizeName(termo);
+      // balcão (autoatendimento): sem lista de "usadas recentemente" e sem selo de atraso de ninguém
+      const balcao = ehBalcao(req.user);
+      if (balcao && termo.length < 2) return res.json({ resultados: [], adConfigurado: adConfigurado(), aviso: null });
       const locais = q.pessoas
         .all()
         .filter((p) => !key || normalizeName(`${p.nome} ${p.login ?? ''} ${p.email} ${p.matricula} ${p.setor}`).includes(key))
@@ -687,7 +690,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       // selo discreto na busca ("1 atrasado"): contagem por pessoa já cadastrada
       const cont = contarPendencias(lista.map((p) => p.id).filter(Boolean));
       res.json({
-        resultados: lista.map((p) => ({ ...p, pendencias: p.id ? cont.get(p.id) : null })),
+        resultados: lista.map((p) => ({ ...p, pendencias: p.id && !balcao ? cont.get(p.id) : null })),
         adConfigurado: configurado,
         aviso,
       });
@@ -739,7 +742,10 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         login: null,
       };
       if (!d.nome && !d.matricula && !d.email) return res.json({ automatica: null, parecidas: [] });
-      res.json(pessoasParecidas(d));
+      const r = pessoasParecidas(d);
+      // balcão: sem quantos empréstimos nem atrasos de outras pessoas
+      if (ehBalcao(req.user)) r.parecidas = r.parecidas.map((p) => ({ ...p, total: 0, pendencias: null }));
+      res.json(r);
     })
   );
 
@@ -855,6 +861,14 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
           const podeLiberar = pode(req.user, 'emprestimo.liberarPendencia');
           const extra = { pessoa: pessoaRow(pessoa), atrasados, modo, podeLiberar };
           const resumo = atrasados.map(descreverAtraso).join('; ');
+          // balcão (autoatendimento): ninguém ali pode confirmar o aviso nem liberar; sem os detalhes do atraso
+          if (!pode(req.user, 'emprestimo.confirmarPendencia')) {
+            throw new HttpError(
+              403,
+              `${pessoa.nome} tem empréstimo atrasado e não pode pegar outro por aqui. Procure a equipe do setor para devolver ou regularizar.`,
+              { code: 'pendencia_balcao' }
+            );
+          }
           if (b.confirmarPendencia !== true) {
             throw new HttpError(409, `${pessoa.nome} tem empréstimo atrasado: ${resumo}`, { code: 'pessoa_com_pendencia', ...extra });
           }

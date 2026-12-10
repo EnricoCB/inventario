@@ -1,5 +1,5 @@
 /** Perfis de acesso (a matriz de quem pode o quê fica no servidor: server/permissoes.js). */
-export type Perfil = 'admin' | 'tecnico' | 'bolsista' | 'consulta';
+export type Perfil = 'admin' | 'tecnico' | 'bolsista' | 'consulta' | 'balcao';
 
 /**
  * Ações da matriz de permissões (as mesmas chaves do servidor). Ver, baixar planilhas e imprimir não
@@ -21,6 +21,7 @@ export type Acao =
   | 'emprestimo.anotar'
   | 'emprestimo.responsavel'
   | 'emprestimo.cancelar'
+  | 'emprestimo.confirmarPendencia'
   | 'emprestimo.liberarPendencia'
   | 'emprestimo.regras'
   | 'kits.gerenciar'

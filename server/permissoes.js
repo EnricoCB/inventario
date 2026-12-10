@@ -24,6 +24,12 @@ export const PERFIS = {
     label: 'Só consulta',
     descricao: 'Vê estoque, empréstimos, relatórios e a conferência com a relação de bens, baixa planilhas e imprime. Não altera nada.',
   },
+  balcao: {
+    label: 'Balcão (autoatendimento)',
+    descricao:
+      'Conta do computador de autoatendimento: os alunos só registram um empréstimo novo. Não vê estoque, ' +
+      'lista de empréstimos, histórico nem relatórios, e não empresta para quem tem empréstimo atrasado.',
+  },
 };
 export const PERFIL_IDS = Object.keys(PERFIS);
 /** Perfil de quem é criado sem escolher (e de linhas antigas inseridas sem a coluna). */
@@ -51,7 +57,9 @@ export const PERMISSOES = {
   // levantamento
   'levantamento.gerenciar': { perfis: TEC, frase: 'iniciar ou encerrar levantamento' },
   // empréstimos
-  'emprestimo.criar': { perfis: OPER, frase: 'emprestar itens' },
+  'emprestimo.criar': { perfis: [...OPER, 'balcao'], frase: 'emprestar itens' },
+  /** regra "avisar": confirmar ("Emprestar mesmo assim") para quem tem empréstimo atrasado */
+  'emprestimo.confirmarPendencia': { perfis: OPER, frase: 'emprestar para quem tem empréstimo atrasado' },
   'emprestimo.devolver': { perfis: OPER, frase: 'registrar devoluções' },
   'emprestimo.renovar': { perfis: OPER, frase: 'renovar empréstimos' },
   'emprestimo.anotar': { perfis: OPER, frase: 'anotar ou registrar cobrança em empréstimos' },
@@ -105,6 +113,32 @@ export function conferir(user, acao) {
 
 const MUTACOES = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export const ehMutacao = (req) => MUTACOES.has(req.method);
+
+/**
+ * Balcão (autoatendimento): só o que a tela de novo empréstimo usa. Tudo o mais (estoque com histórico,
+ * lista de empréstimos, histórico de pessoas, relatórios, equipe, trocar senha…) é recusado com 403,
+ * mesmo as leituras que os outros perfis fazem livremente.
+ */
+const BALCAO_LIBERADO = [
+  ['GET', /^\/auth\/me$/],
+  ['GET', /^\/settings$/],
+  ['GET', /^\/items$/],
+  ['GET', /^\/items\/\d+\/foto$/],
+  ['GET', /^\/kits$/],
+  ['GET', /^\/pessoas$/],
+  ['GET', /^\/pessoas\/parecidas$/],
+  ['GET', /^\/emprestimos\/regras$/],
+  ['POST', /^\/emprestimos$/],
+];
+export const ehBalcao = (user) => user?.role === 'balcao';
+
+/** Middleware (depois do requireAuth): o perfil balcão só chega às rotas da lista acima. */
+export function restringirBalcao(req, res, next) {
+  if (!ehBalcao(req.user)) return next();
+  const metodo = req.method === 'HEAD' ? 'GET' : req.method;
+  if (BALCAO_LIBERADO.some(([m, re]) => m === metodo && re.test(req.path))) return next();
+  res.status(403).json({ error: 'Este computador é só para registrar empréstimos.', code: 'sem_permissao' });
+}
 
 /**
  * Middleware: exige('estoque.lote'). Recusa com 403 { error, code: 'sem_permissao', acao }.

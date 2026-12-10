@@ -52,6 +52,7 @@ import { AndamentoModal, EncerrarLevantamento, ResumoModal, type EncerrarResult 
 import { MembrosModal, NomeSetorModal, TrocarSenhaModal } from './components/TeamModals';
 import { BackupSheet } from './components/BackupSheet';
 import { PermContext, usePermDe } from './permissoes';
+import { Balcao } from './components/Balcao';
 
 const POLL_MS = 20_000;
 /** movimentações do histórico do drawer por página */
@@ -170,8 +171,11 @@ export default function App() {
   const perm = usePermDe(user, perfis);
   const permRef = useRef(perm);
   permRef.current = perm;
-  /** os efeitos de carga dependem de quem está logado, não do objeto (que muda se o perfil mudar) */
-  const userId = user?.id ?? null;
+  /**
+   * Os efeitos de carga dependem de quem está logado, não do objeto (que muda se o perfil mudar). O balcão
+   * (autoatendimento) não carrega nada daqui: a tela dele (Balcao) lê só itens e kits.
+   */
+  const userId = user && user.role !== 'balcao' ? user.id : null;
   const [hasUsers, setHasUsers] = useState(false);
   const [precisaCodigo, setPrecisaCodigo] = useState(false);
 
@@ -339,8 +343,8 @@ export default function App() {
    * Relê o usuário (perfil e permissões): o administrador pode ter mudado o perfil desta pessoa.
    * Só troca o objeto se algo mudou (evita recarregar a tela à toa).
    */
-  const userIdRef = useRef(userId);
-  userIdRef.current = userId;
+  const userIdRef = useRef(user?.id ?? null);
+  userIdRef.current = user?.id ?? null;
   const refreshMe = useCallback(async () => {
     const r = await api.me();
     if (r.perfis) setPerfis((prev) => (JSON.stringify(prev) === JSON.stringify(r.perfis) ? prev : r.perfis));
@@ -1597,6 +1601,24 @@ export default function App() {
           {toastMsg && <ToastView key={toastMsg.key} t={toastMsg} />}
         </Exit>
       </div>
+    );
+  }
+
+  // computador de autoatendimento: só a tela de novo empréstimo
+  if (user.role === 'balcao') {
+    return (
+      <PermContext.Provider value={perm}>
+        <Balcao
+          user={user}
+          onSair={logout}
+          onSessaoEncerrada={() => {
+            // sessão caiu (401) ou o perfil mudou (403): relê quem está logado
+            refreshMe().catch(() => {
+              setUser(null);
+            });
+          }}
+        />
+      </PermContext.Provider>
     );
   }
 

@@ -359,7 +359,10 @@ export function NovoEmprestimoSheet({
   onKitSalvo,
   onClose,
   fecharRef,
+  balcao = false,
 }: {
+  /** computador de autoatendimento: sem histórico da pessoa, sem kits/AD para gerenciar, sem liberar atraso */
+  balcao?: boolean;
   items: Item[];
   /** o App guarda aqui o "fechar" do sheet (o Esc pergunta antes de descartar, como o Cancelar) */
   fecharRef?: MutableRefObject<(() => void) | null>;
@@ -485,7 +488,7 @@ export function NovoEmprestimoSheet({
   // pendências e histórico de quem vai levar (já cadastrada aqui, ou reconhecida pelo servidor no 409)
   const pessoaId = pessoa?.id ?? recusa?.pessoa.id ?? null;
   useEffect(() => {
-    if (!pessoaId) {
+    if (!pessoaId || balcao) {
       setHist(null);
       return;
     }
@@ -500,7 +503,7 @@ export function NovoEmprestimoSheet({
       vivo = false;
     };
     // relê também a cada recusa: o histórico carregado antes pode não ter o atraso que o servidor viu
-  }, [pessoaId, versao, recusa, onAuthError]);
+  }, [pessoaId, versao, recusa, onAuthError, balcao]);
   // o servidor recusou (409) com o usuário lá embaixo, no botão: traz a faixa à vista
   const faixaRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -864,8 +867,8 @@ export function NovoEmprestimoSheet({
 
   return (
     <Sheet
-      title="Novo empréstimo"
-      sub="Para quem, o quê e até quando"
+      title={balcao ? 'Pegar emprestado' : 'Novo empréstimo'}
+      sub={balcao ? 'Seu nome, o que vai levar e até quando vai devolver' : 'Para quem, o quê e até quando'}
       onClose={fechar}
       dirty={dirty}
       wide
@@ -925,7 +928,7 @@ export function NovoEmprestimoSheet({
                 type="search"
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
-                placeholder={adOn ? 'Nome, login, matrícula ou e-mail (Active Directory)' : 'Nome, matrícula ou e-mail'}
+                placeholder={balcao ? 'Digite seu nome, matrícula ou login' : adOn ? 'Nome, login, matrícula ou e-mail (Active Directory)' : 'Nome, matrícula ou e-mail'}
                 aria-label="Buscar pessoa"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && resultados[0]) {
@@ -936,7 +939,7 @@ export function NovoEmprestimoSheet({
               />
               {buscando && <span className="spin" aria-hidden="true" />}
             </label>
-            {adOn === false && (
+            {adOn === false && !balcao && (
               <div className="field-hint">
                 Active Directory não configurado: a busca mostra só quem já pegou algo emprestado.{' '}
                 {podeAd ? (
@@ -1049,9 +1052,11 @@ export function NovoEmprestimoSheet({
                 </button>
               );
             })}
-            <button type="button" className="link-btn kit-gerenciar" onClick={onKits}>
-              {podeKit ? 'Gerenciar' : 'Ver kits'}
-            </button>
+            {!balcao && (
+              <button type="button" className="link-btn kit-gerenciar" onClick={onKits}>
+                {podeKit ? 'Gerenciar' : 'Ver kits'}
+              </button>
+            )}
           </div>
         )}
         {linhas.map((l, i) => {
