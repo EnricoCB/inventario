@@ -3,13 +3,13 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\linux\offline\atualizar-vm.ps1
 #
-# Na primeira vez ele pergunta o usuário@IP da VM (ex.: ifms@10.9.0.56) e guarda em
-# scripts\linux\offline\vm.local.txt (fora do git). Para trocar: -Vm outro@ip.
+# VM padrão: ifms@10.9.0.56. Para outra: -Vm 10.9.0.60 (só o IP usa o usuário ifms) ou -Vm outro@ip;
+# a escolhida fica guardada em scripts\linux\offline\vm.local.txt (fora do git) para as próximas vezes.
 #
 # Senhas: o ssh pede a senha da VM e o sudo pede a senha do usuário na VM. Para o ssh não pedir mais,
 # rode uma vez com -ConfigurarChave (instala a sua chave SSH na VM); o sudo continua pedindo.
 #
-# Opções:  -Vm usuario@ip   -ConfigurarChave   -GerarPacote (gera mesmo se já houver um do commit atual)
+# Opções:  -Vm ip (ou usuario@ip)   -ConfigurarChave   -GerarPacote (gera mesmo se já houver um do commit atual)
 param(
   [string]$Vm,
   [switch]$ConfigurarChave,
@@ -24,9 +24,12 @@ $arqVm = Join-Path $PSScriptRoot 'vm.local.txt'
 function Write-Passo([string]$t) { Write-Host "`n==> $t" -ForegroundColor Cyan }
 
 # ---------- qual VM ----------
+$usuarioPadrao = 'ifms'
 if (-not $Vm -and (Test-Path $arqVm)) { $Vm = (Get-Content $arqVm -TotalCount 1).Trim() }
-if (-not $Vm) { $Vm = (Read-Host 'Usuário@IP da VM (ex.: ifms@10.9.0.56)').Trim() }
-if ($Vm -notmatch '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$') { throw "Endereço inválido: '$Vm'. Use usuario@ip, ex.: ifms@10.9.0.56" }
+if (-not $Vm) { $Vm = "$usuarioPadrao@10.9.0.56" }
+$Vm = $Vm.Trim()
+if ($Vm -notmatch '@') { $Vm = "$usuarioPadrao@$Vm" }   # só o IP: usuário ifms
+if ($Vm -notmatch '^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$') { throw "Endereço inválido: '$Vm'. Use o IP (ex.: 10.9.0.56) ou usuario@ip" }
 Set-Content -Path $arqVm -Value $Vm -Encoding ascii
 Write-Host "VM: $Vm"
 
