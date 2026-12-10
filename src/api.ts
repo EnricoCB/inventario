@@ -290,10 +290,13 @@ export const api = {
     request<{ emprestimoId: number; pessoa: string; tipo: string; qtd: number; tombos: string; prazo: number; estado: string }[]>(
       `/items/${itemId}/emprestimos`
     ),
-  pessoas: (q: string, tipo?: TipoPessoa) =>
-    request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(
-      `/pessoas?q=${encodeURIComponent(q)}${tipo ? `&tipo=${tipo}` : ''}`
-    ),
+  /** tipo: um ou vários (ex.: ['professor', 'funcionario']) */
+  pessoas: (q: string, tipo?: TipoPessoa | TipoPessoa[]) => {
+    const tipos = tipo ? [tipo].flat().join(',') : '';
+    return request<{ resultados: Pessoa[]; adConfigurado: boolean; aviso: string | null }>(
+      `/pessoas?q=${encodeURIComponent(q)}${tipos ? `&tipo=${tipos}` : ''}`
+    );
+  },
   /** cadastros parecidos com o que está sendo digitado (o servidor reaproveita a `automatica` ao salvar) */
   pessoasParecidas: (d: { nome: string; tipo: TipoPessoa; setor: string; matricula: string; email: string }) =>
     request<{ automatica: (Pessoa & { id: number; motivo: string }) | null; parecidas: PessoaParecida[] }>(

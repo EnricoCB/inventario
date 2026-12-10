@@ -13,6 +13,7 @@ import {
   KIT_NOME_MAX,
   prazoTexto,
   problemaPatrimonio,
+  respLabel,
   resumoKit,
   tipoPessoaLabel,
 } from '../types';
@@ -93,9 +94,12 @@ export function PrazoPicker({ value, onChange, base = hoje0() }: { value: number
 }
 
 
-// ------------------------------------------------------------------ professor(a) responsável
+// ------------------------------------------------------------------ responsável (professor(a) ou servidor(a))
 
-/** Busca só professores (AD + já usados) ou deixa digitar nome/e-mail de quem não está no AD. */
+/** Quem pode ser responsável por um(a) estudante (o "funcionário" do AD é o servidor). */
+const TIPOS_RESPONSAVEL: TipoPessoa[] = ['professor', 'funcionario'];
+
+/** Busca professores e servidores (AD + já usados) ou deixa digitar nome/e-mail de quem não está no AD. */
 export function ResponsavelPicker({
   value,
   onChange,
@@ -111,7 +115,7 @@ export function ResponsavelPicker({
   const [resultados, setResultados] = useState<Pessoa[]>([]);
   const [aviso, setAviso] = useState<string | null>(null);
   const [buscando, setBuscando] = useState(false);
-  const [manual, setManual] = useState<null | { nome: string; email: string; setor: string }>(null);
+  const [manual, setManual] = useState<null | { nome: string; email: string; setor: string; tipo: TipoPessoa }>(null);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -122,7 +126,7 @@ export function ResponsavelPicker({
       () => {
         setBuscando(true);
         api
-          .pessoas(termo, 'professor')
+          .pessoas(termo, TIPOS_RESPONSAVEL)
           .then((r) => {
             if (n !== seq.current) return;
             setResultados(r.resultados.slice(0, 8));
@@ -148,12 +152,19 @@ export function ResponsavelPicker({
     return (
       <div className="manual-form">
         <div className="manual-head">
-          <span className="field-label">Professor(a) sem cadastro no AD</span>
+          <span className="field-label">Responsável sem cadastro no AD</span>
           <button type="button" className="link-btn" onClick={() => setManual(null)}>Voltar para a busca</button>
         </div>
-        <input className="field-input" value={manual.nome} onChange={(e) => upd({ nome: e.target.value })} placeholder="Nome do(a) professor(a) *" maxLength={120} autoFocus />
+        <div className="seg-big" role="radiogroup" aria-label="Responsável é">
+          {TIPOS_RESPONSAVEL.map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={manual.tipo === t} className={manual.tipo === t ? 'active' : ''} onClick={() => upd({ tipo: t })}>
+              {t === 'professor' ? 'Professor(a)' : 'Servidor(a)'}
+            </button>
+          ))}
+        </div>
+        <input className="field-input" value={manual.nome} onChange={(e) => upd({ nome: e.target.value })} placeholder="Nome *" maxLength={120} autoFocus />
         <div className="manual-grid">
-          <input className="field-input" value={manual.setor} onChange={(e) => upd({ setor: e.target.value })} placeholder="Disciplina" maxLength={120} />
+          <input className="field-input" value={manual.setor} onChange={(e) => upd({ setor: e.target.value })} placeholder={manual.tipo === 'professor' ? 'Disciplina' : 'Setor'} maxLength={120} />
           <input className="field-input" type="email" value={manual.email} onChange={(e) => upd({ email: e.target.value })} placeholder="E-mail" maxLength={160} />
         </div>
         <div className="resp-manual-foot">
@@ -161,7 +172,7 @@ export function ResponsavelPicker({
             type="button"
             className="btn-ghost"
             disabled={!manual.nome.trim()}
-            onClick={() => onChange({ nome: manual.nome.trim(), email: manual.email.trim(), setor: manual.setor.trim(), tipo: 'professor', fonte: 'manual' })}
+            onClick={() => onChange({ nome: manual.nome.trim(), email: manual.email.trim(), setor: manual.setor.trim(), tipo: manual.tipo, fonte: 'manual' })}
           >
             <Icon name="check" size={15} /> Usar este nome
           </button>
@@ -179,8 +190,8 @@ export function ResponsavelPicker({
           type="search"
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar professor(a) pelo nome ou login"
-          aria-label="Buscar professor responsável"
+          placeholder="Buscar professor(a) ou servidor(a) pelo nome ou login"
+          aria-label="Buscar responsável"
           autoFocus={autoFocus}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && resultados[0]) {
@@ -193,7 +204,7 @@ export function ResponsavelPicker({
       </label>
       {aviso && <div className="reg-notice" role="alert">{aviso}</div>}
       {resultados.length > 0 && (
-        <div className="pessoa-results" role="listbox" aria-label="Professores">
+        <div className="pessoa-results" role="listbox" aria-label="Professores e servidores">
           {resultados.map((p) => (
             <button key={`${p.fonte}-${p.login || p.id}-${p.nome}`} type="button" role="option" className="pessoa-row" onClick={() => onChange(p)}>
               <Avatar nome={p.nome} tipo={p.tipo} />
@@ -203,15 +214,16 @@ export function ResponsavelPicker({
                 </span>
                 <span className="pessoa-row-sub">{[p.setor, p.login, p.email].filter(Boolean).join(' · ')}</span>
               </span>
+              <TipoBadge tipo={p.tipo} />
             </button>
           ))}
         </div>
       )}
       {busca.trim().length >= 2 && !buscando && resultados.length === 0 && !aviso && (
-        <div className="field-hint">Nenhum(a) professor(a) encontrado(a) com "{busca.trim()}".</div>
+        <div className="field-hint">Nenhum(a) professor(a) ou servidor(a) encontrado(a) com "{busca.trim()}".</div>
       )}
-      <button type="button" className="link-btn manual-link" onClick={() => setManual({ nome: busca.trim(), email: '', setor: '' })}>
-        <Icon name="user" size={15} /> Professor(a) que não está no AD
+      <button type="button" className="link-btn manual-link" onClick={() => setManual({ nome: busca.trim(), email: '', setor: '', tipo: 'professor' })}>
+        <Icon name="user" size={15} /> Responsável que não está no AD
       </button>
     </div>
   );
@@ -229,7 +241,7 @@ export function ResponsavelSheet({
   onAuthError: (err: unknown) => void;
   onClose: () => void;
 }) {
-  const [resp, setResp] = useState<Partial<Pessoa> | null>(emp.responsavel ? { ...emp.responsavel, tipo: 'professor' } : null);
+  const [resp, setResp] = useState<Partial<Pessoa> | null>(emp.responsavel ? { ...emp.responsavel } : null);
   const [busy, setBusy] = useState(false);
   const mudou = (resp?.nome ?? '') !== (emp.responsavel?.nome ?? '') || (resp?.id ?? null) !== (emp.responsavel?.id ?? null);
   const salvar = async () => {
@@ -240,7 +252,7 @@ export function ResponsavelSheet({
   };
   return (
     <Sheet
-      title="Professor(a) responsável"
+      title="Responsável"
       sub={`#${emp.id} · ${emp.pessoa.nome}`}
       onClose={onClose}
       escClose
@@ -523,7 +535,7 @@ export function NovoEmprestimoSheet({
     setLinhas(ls.map((l) => ({ itemId: l.itemId, qtd: String(l.qtd), tombos: [], tombosLivre: '' })));
     setRepetirAviso(faltam.length ? `Sem unidade disponível agora: ${faltam.join(', ')}.` : '');
     if (ultimo.responsavel && !responsavel && (pessoa?.tipo ?? manual?.tipo) === 'estudante') {
-      setResponsavel({ ...ultimo.responsavel, tipo: 'professor', fonte: ultimo.responsavel.login ? 'ad' : 'manual' });
+      setResponsavel({ ...ultimo.responsavel, fonte: ultimo.responsavel.login ? 'ad' : 'manual' });
     }
   };
 
@@ -1004,7 +1016,7 @@ export function NovoEmprestimoSheet({
         {(pessoa?.tipo ?? manual?.tipo) === 'estudante' && (pessoa || manual?.nome.trim()) && (
           <div className="resp-bloco">
             <div className="resp-titulo">
-              Professor(a) responsável <span className="opcional">opcional</span>
+              Responsável: professor(a) ou servidor(a) <span className="opcional">opcional</span>
             </div>
             {!responsavel && hist?.responsaveis[0] && (
               <div className="resp-sugestao">
@@ -1016,7 +1028,7 @@ export function NovoEmprestimoSheet({
                   className="link-btn"
                   onClick={() => {
                     const r = hist.responsaveis[0];
-                    setResponsavel({ id: r.id, nome: r.nome, email: r.email, setor: r.setor, login: r.login, tipo: 'professor', fonte: r.login ? 'ad' : 'manual' });
+                    setResponsavel({ id: r.id, nome: r.nome, email: r.email, setor: r.setor, login: r.login, tipo: r.tipo, fonte: r.login ? 'ad' : 'manual' });
                   }}
                 >
                   Usar
@@ -1318,7 +1330,7 @@ const EVENTO: Record<EmprestimoEvento['tipo'], { label: string; icon: Parameters
   cancelamento: { label: 'Cancelado', icon: 'x' },
   nota: { label: 'Anotação', icon: 'note' },
   cobranca: { label: 'Cobrança enviada', icon: 'mail' },
-  responsavel: { label: 'Professor(a) responsável', icon: 'user' },
+  responsavel: { label: 'Responsável', icon: 'user' },
   pendencia: { label: 'Emprestado com atraso pendente', icon: 'alert' },
   pessoa: { label: 'Cadastro da pessoa', icon: 'merge' },
 };
@@ -1422,16 +1434,16 @@ export function EmprestimoDetalhe({
         <div className={`resp-card${emp.responsavel ? '' : ' vazio'}`}>
           {emp.responsavel ? (
             <>
-              <Avatar nome={emp.responsavel.nome} tipo="professor" />
+              <Avatar nome={emp.responsavel.nome} tipo={emp.responsavel.tipo} />
               <span className="resp-card-txt">
-                <span className="resp-card-k">Professor(a) responsável</span>
+                <span className="resp-card-k">{respLabel(emp.responsavel)}</span>
                 <span className="resp-card-nome">{emp.responsavel.nome}</span>
                 <span className="resp-card-sub">{[emp.responsavel.setor, emp.responsavel.email].filter(Boolean).join(' · ')}</span>
               </span>
             </>
           ) : (
             <span className="resp-card-txt">
-              <span className="resp-card-k">Professor(a) responsável</span>
+              <span className="resp-card-k">Responsável (professor(a) ou servidor(a))</span>
               <span className="resp-card-sub">Nenhum vinculado (opcional)</span>
             </span>
           )}
@@ -2206,7 +2218,7 @@ export function TermoPrint({ emp, org, usuario, items = [] }: { emp: Emprestimo;
             </tr>
             {emp.responsavel && (
               <tr>
-                <th>Prof. responsável</th>
+                <th>{emp.responsavel.tipo === 'funcionario' ? 'Serv. responsável' : 'Prof. responsável'}</th>
                 <td colSpan={3}>{[emp.responsavel.nome, emp.responsavel.setor, emp.responsavel.email].filter(Boolean).join(' · ')}</td>
               </tr>
             )}
@@ -2251,7 +2263,7 @@ export function TermoPrint({ emp, org, usuario, items = [] }: { emp: Emprestimo;
         <div className={`termo-assin${emp.responsavel ? ' tres' : ''}`}>
           <div><span className="linha" />{p.nome}<br /><small>Responsável pelo empréstimo</small></div>
           {emp.responsavel && (
-            <div><span className="linha" />{emp.responsavel.nome}<br /><small>Professor(a) responsável</small></div>
+            <div><span className="linha" />{emp.responsavel.nome}<br /><small>{respLabel(emp.responsavel)}</small></div>
           )}
           <div><span className="linha" />{usuario}<br /><small>Entregue por — {org}</small></div>
         </div>

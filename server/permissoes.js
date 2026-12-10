@@ -63,7 +63,7 @@ export const PERMISSOES = {
   'emprestimo.devolver': { perfis: OPER, frase: 'registrar devoluções' },
   'emprestimo.renovar': { perfis: OPER, frase: 'renovar empréstimos' },
   'emprestimo.anotar': { perfis: OPER, frase: 'anotar ou registrar cobrança em empréstimos' },
-  'emprestimo.responsavel': { perfis: OPER, frase: 'vincular professor(a) responsável' },
+  'emprestimo.responsavel': { perfis: OPER, frase: 'vincular responsável (professor(a) ou servidor(a))' },
   'emprestimo.cancelar': { perfis: TEC, frase: 'cancelar empréstimos' },
   /** regra "bloquear": emprestar para quem tem empréstimo atrasado (com motivo) */
   'emprestimo.liberarPendencia': { perfis: ADM, frase: 'liberar empréstimo para quem tem empréstimo atrasado' },

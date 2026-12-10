@@ -554,11 +554,11 @@ export function PessoaSheet({
 
       {p.tipo === 'estudante' && hist.responsaveis.length > 0 && (
         <>
-          <div className="drawer-section-title">Professor(a) responsável nos últimos empréstimos</div>
+          <div className="drawer-section-title">Responsável nos últimos empréstimos</div>
           <div className="pes-resps">
             {hist.responsaveis.map((x) => (
               <div key={`${x.id}-${x.nome}`} className="pes-resp">
-                <Avatar nome={x.nome} tipo="professor" size="sm" />
+                <Avatar nome={x.nome} tipo={x.tipo} size="sm" />
                 <span className="pes-resp-txt">
                   <b>{x.nome}</b>
                   <span>{[x.setor, x.email].filter(Boolean).join(' · ')}</span>

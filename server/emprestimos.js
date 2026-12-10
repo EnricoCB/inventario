@@ -9,6 +9,8 @@ import { acharPatrimonio, anotarPatrimonio, chaveTombo, listaTombos, normalizeNa
 import { kitsDoEmprestimo } from './kits.js';
 
 export const TIPOS_PESSOA = ['estudante', 'professor', 'funcionario', 'outro'];
+/** Quem pode ser responsável por um(a) estudante: professor(a) ou servidor(a) (tipo funcionário). */
+export const TIPOS_RESPONSAVEL = ['professor', 'funcionario'];
 const TIPO_LABEL = { estudante: 'Estudante', professor: 'Professor(a)', funcionario: 'Funcionário(a)', outro: 'Outro' };
 
 const DIA = 24 * 60 * 60 * 1000;
@@ -54,7 +56,7 @@ const q = {
   fechar: db.prepare('UPDATE emprestimos SET fechado_em = ? WHERE id = ?'),
   cancelar: db.prepare('UPDATE emprestimos SET cancelado = 1, fechado_em = ? WHERE id = ?'),
   responsavel: db.prepare(
-    'UPDATE emprestimos SET resp_id = @id, resp_nome = @nome, resp_email = @email, resp_setor = @setor, resp_login = @login WHERE id = @empId'
+    'UPDATE emprestimos SET resp_id = @id, resp_nome = @nome, resp_email = @email, resp_setor = @setor, resp_login = @login, resp_tipo = @tipo WHERE id = @empId'
   ),
   renovar: db.prepare('UPDATE emprestimos SET prazo = ?, renovacoes = renovacoes + 1 WHERE id = ?'),
   itemQty: db.prepare('UPDATE items SET qty = qty + @uso, qty_defeito = qty_defeito + @defeito, updated_at = @now WHERE id = @id'),
@@ -190,7 +192,14 @@ function empRow(e, linhas, eventos) {
       telefone: e.pessoa_telefone,
     },
     responsavel: e.resp_nome
-      ? { id: e.resp_id ?? null, nome: e.resp_nome, email: e.resp_email, setor: e.resp_setor, login: e.resp_login }
+      ? {
+          id: e.resp_id ?? null,
+          nome: e.resp_nome,
+          email: e.resp_email,
+          setor: e.resp_setor,
+          login: e.resp_login,
+          tipo: e.resp_tipo === 'funcionario' ? 'funcionario' : 'professor',
+        }
       : null,
     finalidade: e.finalidade,
     /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */
@@ -628,16 +637,17 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     return out;
   }
 
-  /** Professor(a) responsável (opcional; só para estudante). Vazio → null. */
+  /** Responsável — professor(a) ou servidor(a) — (opcional; só para estudante). Vazio → null. */
   function resolverResponsavel(r, pessoa, now) {
     if (r == null || r === '' || (typeof r === 'object' && !r.id && !String(r.nome ?? '').trim())) return null;
     if (pessoa.tipo !== 'estudante') {
-      throw new HttpError(400, 'Professor(a) responsável só se aplica a estudante', { code: 'responsavel_invalido' });
+      throw new HttpError(400, 'Responsável só se aplica a estudante', { code: 'responsavel_invalido' });
     }
+    // o tipo vai como veio (sem tipo: professor(a)); um tipo errado é recusado abaixo e a transação desfaz
     const resp = resolverPessoa({ ...r, tipo: r.tipo ?? 'professor' }, now);
     if (resp.id === pessoa.id) throw new HttpError(400, 'O responsável não pode ser o próprio estudante', { code: 'responsavel_invalido' });
-    if (resp.tipo !== 'professor') {
-      throw new HttpError(400, `${resp.nome} não está como professor(a)`, { code: 'responsavel_invalido' });
+    if (!TIPOS_RESPONSAVEL.includes(resp.tipo)) {
+      throw new HttpError(400, `${resp.nome} não está como professor(a) nem servidor(a)`, { code: 'responsavel_invalido' });
     }
     return resp;
   }
@@ -647,6 +657,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
     email: resp?.email ?? '',
     setor: resp?.setor ?? '',
     login: resp?.login ?? '',
+    tipo: resp?.tipo ?? '',
   });
 
   // ---------- pessoas ----------
@@ -660,6 +671,8 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       // balcão (autoatendimento): sem lista de "usadas recentemente" e sem selo de atraso de ninguém
       const balcao = ehBalcao(req.user);
       if (balcao && termo.length < 2) return res.json({ resultados: [], adConfigurado: adConfigurado(), aviso: null });
+      // ?tipo=professor ou ?tipo=professor,funcionario (vários separados por vírgula)
+      const tipos = String(req.query.tipo ?? '').split(',').filter((t) => TIPOS_PESSOA.includes(t));
       const locais = q.pessoas
         .all()
         .filter((p) => !key || normalizeName(`${p.nome} ${p.login ?? ''} ${p.email} ${p.matricula} ${p.setor}`).includes(key))
@@ -670,7 +683,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
       const configurado = adConfigurado();
       if (configurado && termo.length >= 2) {
         // AD fora do ar ou senha recusada: o disjuntor responde na hora (só as pessoas daqui + aviso)
-        ({ resultados: ad, aviso } = await buscarADComAviso(termo, req.query.tipo ? 40 : 20));
+        ({ resultados: ad, aviso } = await buscarADComAviso(termo, tipos.length ? 40 : 20));
       }
       // junta: quem veio do AD e já existe aqui fica com o id local (pelo login ou, se foi cadastrado à
       // mão antes, pela matrícula/e-mail — o mesmo critério do salvar, então não vira duas pessoas)
@@ -685,8 +698,7 @@ export function registrarRotasEmprestimos(api, { h, HttpError, parseText, parseN
         ...doAd,
         ...locais.filter((p) => !idsDoAd.has(p.id) && (!p.login || !ad.some((a) => a.login.toLowerCase() === p.login.toLowerCase()))),
       ];
-      const tipo = TIPOS_PESSOA.includes(req.query.tipo) ? req.query.tipo : null;
-      const lista = tipo ? resultados.filter((p) => p.tipo === tipo) : resultados;
+      const lista = tipos.length ? resultados.filter((p) => tipos.includes(p.tipo)) : resultados;
       // selo discreto na busca ("1 atrasado"): contagem por pessoa já cadastrada
       const cont = contarPendencias(lista.map((p) => p.id).filter(Boolean));
       res.json({

@@ -10,6 +10,7 @@ import {
   needsRepor,
   normalizeName,
   parsePatrimonios,
+  respLabel,
   resumoKit,
   toDiscard,
   tomboWarnings,
@@ -986,7 +987,7 @@ export default function App() {
         const prazo = new Date(e.prazo).toLocaleDateString('pt-BR');
         // estudante sem e-mail: a mensagem vai para o(a) professor(a) responsável e fala do(a) estudante
         const aoProfessor = !e.pessoa.email && !!e.responsavel?.email;
-        const resp = e.responsavel && !aoProfessor ? `\n\nProfessor(a) responsável: ${e.responsavel.nome}` : '';
+        const resp = e.responsavel && !aoProfessor ? `\n\n${respLabel(e.responsavel)}: ${e.responsavel.nome}` : '';
         const quem = aoProfessor ? `do(a) estudante ${e.pessoa.nome}${e.pessoa.setor ? ` (${e.pessoa.setor})` : ''} ` : '';
         const corpo =
           `Olá, ${(aoProfessor ? e.responsavel!.nome : e.pessoa.nome).split(' ')[0]}!\n\n` +

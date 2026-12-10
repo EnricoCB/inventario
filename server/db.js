@@ -232,6 +232,8 @@ addColumn('emprestimos', 'resp_nome', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_email', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_setor', "TEXT NOT NULL DEFAULT ''");
 addColumn('emprestimos', 'resp_login', "TEXT NOT NULL DEFAULT ''");
+// 'professor' ou 'funcionario' (servidor); '' = empréstimos de antes, quando só professor(a) podia
+addColumn('emprestimos', 'resp_tipo', "TEXT NOT NULL DEFAULT ''");
 // controle por tombo: quais tombos da linha já voltaram (bons, com defeito ou perdidos), no mesmo formato
 // de `tombos` ("5110, 5111"). Linhas antigas ficam '' — a linha toda devolvida não tem tombo fora.
 addColumn('emprestimo_itens', 'tombos_devolvidos', "TEXT NOT NULL DEFAULT ''");

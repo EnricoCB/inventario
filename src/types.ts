@@ -733,12 +733,18 @@ export interface Responsavel {
   email: string;
   setor: string;
   login: string;
+  /** professor(a) ou servidor(a) (o "funcionário" do AD) */
+  tipo: 'professor' | 'funcionario';
 }
+
+/** "Professor(a) responsável" / "Servidor(a) responsável" */
+export const respLabel = (r: Pick<Responsavel, 'tipo'> | null | undefined) =>
+  r?.tipo === 'funcionario' ? 'Servidor(a) responsável' : 'Professor(a) responsável';
 
 export interface Emprestimo {
   id: number;
   pessoa: Omit<Pessoa, 'fonte' | 'cargo'> & { id: number };
-  /** professor(a) responsável (opcional, só quando quem leva é estudante) */
+  /** professor(a) ou servidor(a) responsável (opcional, só quando quem leva é estudante) */
   responsavel: Responsavel | null;
   finalidade: string;
   /** kit(s) de onde saiu ("Notebook completo"); '' = montado item a item */

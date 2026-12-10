@@ -432,7 +432,7 @@ export function EmprestimosView({
                     {e.pessoa.setor && <span>{e.pessoa.setor}</span>}
                   </div>
                   {e.responsavel && (
-                    <div className="emp-resp" title="Professor(a) responsável">
+                    <div className="emp-resp" title={e.responsavel.tipo === 'funcionario' ? 'Servidor(a) responsável' : 'Professor(a) responsável'}>
                       Resp.: {e.responsavel.nome}
                     </div>
                   )}
