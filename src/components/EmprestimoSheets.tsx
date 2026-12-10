@@ -633,8 +633,10 @@ export function NovoEmprestimoSheet({
       if (n < x.qtd) {
         fora.push(
           n === 0
-            ? `${it.name}: só ${it.qty} em uso${cur ? ' (já na lista)' : ''} — tirado do kit`
-            : `${it.name}: só ${it.qty} em uso — ${n} de ${x.qtd} na lista`
+            ? it.qty < 1
+              ? `${it.name}: nenhuma unidade disponível — tirado do kit`
+              : `${it.name}: só ${it.qty} disponível${cur ? ' (já na lista)' : ''} — tirado do kit`
+            : `${it.name}: só ${it.qty} disponível — ${n} de ${x.qtd} na lista`
         );
       }
       if (n === 0) continue;

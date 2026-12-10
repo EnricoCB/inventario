@@ -445,8 +445,8 @@ O que sempre sai junto (notebook + carregador + mouse; adaptador + cabo HDMI par
 **kit**: no Novo empréstimo, em *O que vai levar*, cada kit é um atalho ("Notebook completo · 3 itens").
 
 - **Um toque** põe todos os itens do kit na lista; tocar de novo **soma** mais um kit. O que não tem
-  unidade em uso suficiente entra com o que há ou fica de fora, com o aviso ("Carregador: só 0 em uso —
-  tirado do kit"), sem travar o resto. Depois é só marcar os tombos, como sempre. Digitar o nome do kit no
+  unidade disponível suficiente entra com o que há ou fica de fora, com o aviso ("Carregador: nenhuma
+  unidade disponível — tirado do kit"), sem travar o resto. Depois é só marcar os tombos, como sempre. Digitar o nome do kit no
   campo *Adicionar item* também o encontra.
 - **Salvar como kit:** montou uma lista com 2 itens ou mais que ainda não é um kit? O link *Salvar estes N
   itens como kit* pede o nome e guarda os itens com as quantidades da lista.

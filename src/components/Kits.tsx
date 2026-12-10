@@ -12,13 +12,14 @@ import { SemPermissao, usePerm } from '../permissoes';
 // Kits de empréstimo: conjuntos que saem juntos (notebook + carregador + mouse). Aqui: ver, criar,
 // editar e excluir. No Novo empréstimo, os kits viram atalhos (tocar põe todos os itens na lista).
 
-/** O que do kit não tem unidade em uso agora: "Headset: só 0 em uso agora". */
+/** O que do kit não tem unidade disponível agora: "Headset: nenhuma unidade disponível agora". */
 export function faltasDoKit(k: Kit, items: Item[]): string[] {
   const out: string[] = [];
   for (const x of k.itens) {
     const it = items.find((i) => i.id === x.itemId);
     if (!it) out.push(`${x.item ?? `Item nº ${x.itemId}`}: não existe mais`);
-    else if (it.qty < x.qtd) out.push(`${it.name}: só ${it.qty} ${it.unit} em uso agora`);
+    else if (it.qty < 1) out.push(`${it.name}: nenhuma unidade disponível agora`);
+    else if (it.qty < x.qtd) out.push(`${it.name}: só ${it.qty} ${it.unit} disponível agora (o kit leva ${x.qtd})`);
   }
   return out;
 }
@@ -239,7 +240,7 @@ export function KitsSheet({
                   <Icon name={categoryIcon(it.category)} size={16} />
                   <span className="item-sug-nome">{it.name}</span>
                   <span className={`item-sug-disp${it.qty < 1 ? ' zero' : ''}`}>
-                    {it.qty < 1 ? 'nenhum em uso agora' : `${it.qty} ${it.unit} disponíveis`}
+                    {it.qty < 1 ? 'nenhuma disponível agora' : `${it.qty} ${it.unit} disponíveis`}
                   </span>
                 </button>
               ))}
