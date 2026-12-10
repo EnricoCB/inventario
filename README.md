@@ -235,10 +235,10 @@ ser mudado depois em **Membros da equipe**. O perfil vale na hora, também em qu
 | **Técnico** | Toda a operação: estoque, cadastro do item, ações em lote, iniciar/encerrar levantamento, emprestar, devolver, cancelar empréstimo, criar/editar/excluir kits de empréstimo, juntar cadastros duplicados de pessoas, [importar a relação de bens](#conferir-com-a-relação-de-bens-suap-ou-planilha) e backup manual |
 | **Bolsista/estagiário** | Registrar item e contagem, +/−, alterar situação, foto, local, conservação e observação; emprestar (inclusive com kit), devolver, renovar, anotar/cobrar, vincular professor(a); desfazer o que ele mesmo fez. **Não**: editar nome, categoria, mínimo, unidade, patrimônios ou reposição, ações em lote, levantamento (iniciar/encerrar), criar ou mudar kits, cancelar empréstimo (só o **Desfazer** logo depois de registrar) |
 | **Só consulta** | Ver estoque, empréstimos, relatórios, histórico e a conferência com a relação de bens, baixar planilhas e imprimir (lista, etiquetas, termo). Não altera nada |
-| **Balcão (autoatendimento)** | Conta para o computador onde os **alunos registram o próprio empréstimo**. A tela mostra só "Novo empréstimo": buscar o nome, escolher os itens (ou ler a etiqueta), o prazo e confirmar. **Não**: ver estoque, lista de empréstimos, histórico de pessoas, relatórios ou equipe, trocar a senha, devolver, renovar ou cancelar. Quem tem empréstimo atrasado **não consegue** pegar outro por ali (vai à equipe), qualquer que seja a regra de pendência |
+| **Balcão** | Conta para o computador onde os **alunos registram o próprio empréstimo**. A tela mostra só "Novo empréstimo": buscar o nome, escolher os itens (ou ler a etiqueta), o prazo e confirmar. **Não**: ver estoque, lista de empréstimos, histórico de pessoas, relatórios ou equipe, trocar a senha, devolver, renovar ou cancelar. Quem tem empréstimo atrasado **não consegue** pegar outro por ali (vai à equipe), qualquer que seja a regra de pendência |
 
 **Computador de autoatendimento:** em Membros da equipe, crie uma conta (ex.: "Balcão") com o perfil
-**Balcão (autoatendimento)** e entre com ela uma vez naquele computador. A sessão fica aberta (30 dias
+**Balcão** e entre com ela uma vez naquele computador. A sessão fica aberta (30 dias
 sem uso / 180 dias); os alunos só veem a tela de empréstimo. O formulário esquecido aberto é descartado
 depois de 3 minutos sem uso, e a confirmação volta sozinha à tela inicial. Os empréstimos ficam com
 "Balcão" como quem registrou. "Sair" (canto de cima) pede confirmação; para voltar, alguém da equipe

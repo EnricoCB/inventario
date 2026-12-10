@@ -4,32 +4,11 @@
 
 /** Perfis, do mais amplo ao mais restrito. `descricao` aparece em Membros da equipe. */
 export const PERFIS = {
-  admin: {
-    label: 'Administrador',
-    descricao:
-      'Tudo o que o técnico faz e mais: membros da equipe e perfis, Active Directory, nome do setor, regras de empréstimo.',
-  },
-  tecnico: {
-    label: 'Técnico',
-    descricao:
-      'Toda a operação: estoque, cadastro, ações em lote, levantamento, empréstimos (inclusive cancelar), kits de empréstimo, juntar cadastros duplicados, importar a relação de bens e backup manual.',
-  },
-  bolsista: {
-    label: 'Bolsista/estagiário',
-    descricao:
-      'Registra e conta itens, usa +/−, muda situação, foto, local e observação, empresta, devolve e renova. ' +
-      'Não edita o cadastro, não faz ações em lote nem inicia ou encerra levantamento.',
-  },
-  consulta: {
-    label: 'Só consulta',
-    descricao: 'Vê estoque, empréstimos, relatórios e a conferência com a relação de bens, baixa planilhas e imprime. Não altera nada.',
-  },
-  balcao: {
-    label: 'Balcão (autoatendimento)',
-    descricao:
-      'Conta do computador de autoatendimento: os alunos só registram um empréstimo novo. Não vê estoque, ' +
-      'lista de empréstimos, histórico nem relatórios, e não empresta para quem tem empréstimo atrasado.',
-  },
+  admin: { label: 'Administrador', descricao: 'Tudo, inclusive equipe, Active Directory e regras de empréstimo.' },
+  tecnico: { label: 'Técnico', descricao: 'Toda a operação de estoque, levantamento, empréstimos e kits.' },
+  bolsista: { label: 'Bolsista/estagiário', descricao: 'Registra, conta, empresta e devolve. Não edita cadastro nem faz ações em lote.' },
+  consulta: { label: 'Só consulta', descricao: 'Vê, baixa planilhas e imprime. Não altera nada.' },
+  balcao: { label: 'Balcão', descricao: 'PC dos alunos: só registra empréstimo novo (quem tem atraso não pega).' },
 };
 export const PERFIL_IDS = Object.keys(PERFIS);
 /** Perfil de quem é criado sem escolher (e de linhas antigas inseridas sem a coluna). */

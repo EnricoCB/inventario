@@ -26,12 +26,14 @@ const dataCurta = (ms: number) => {
     : d.toLocaleDateString('pt-BR');
 };
 
-/** Trilha da conta: quem criou, quem redefiniu a senha, quem desativou (uma linha cada). */
-function memberTrilha(m: Member): string[] {
-  const linhas = [m.criadoPor ? `criado por ${m.criadoPor} em ${dataCurta(m.createdAt)}` : `conta criada em ${dataCurta(m.createdAt)} (primeiro acesso)`];
-  if (m.senhaRedefinidaEm) linhas.push(`senha redefinida por ${m.senhaRedefinidaPor || '?'} em ${dataCurta(m.senhaRedefinidaEm)}`);
-  if (!m.ativo && m.desativadoEm) linhas.push(`desativado por ${m.desativadoPor || '?'} em ${dataCurta(m.desativadoEm)}`);
-  return linhas;
+/** Uma linha curta: desde quando (e por quem) ou, se desativado, quando. O resto fica no title. */
+function memberResumo(m: Member): { curto: string; completo: string } {
+  const criado = m.criadoPor ? `Criado por ${m.criadoPor} em ${dataCurta(m.createdAt)}` : `Primeiro acesso, ${dataCurta(m.createdAt)}`;
+  const partes = [criado];
+  if (m.senhaRedefinidaEm) partes.push(`senha redefinida por ${m.senhaRedefinidaPor || '?'} em ${dataCurta(m.senhaRedefinidaEm)}`);
+  if (!m.ativo && m.desativadoEm) partes.push(`desativado por ${m.desativadoPor || '?'} em ${dataCurta(m.desativadoEm)}`);
+  const curto = !m.ativo && m.desativadoEm ? `Desativado em ${dataCurta(m.desativadoEm)}` : criado;
+  return { curto, completo: partes.join(' · ') };
 }
 
 /** 401 vai para o App (sessão expirada); o resto vira mensagem no próprio diálogo. */
@@ -109,7 +111,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
       setName('');
       setPw('');
       setNovoPerfil('tecnico');
-      setNotice({ ok: true, t: `Acesso criado para ${m.name} (${labelDe(m.role)}). A pessoa entra com esse nome e a senha que você definiu.` });
+      setNotice({ ok: true, t: `${m.name} adicionado.` });
     } catch (err) {
       const msg = errorText(err, onAuthError);
       if (msg) setAddErr(msg);
@@ -140,21 +142,21 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
       m,
       { role },
       `Mudar o perfil de ${m.name} de ${labelDe(m.role)} para ${labelDe(role)}?`,
-      (n) => `${n.name} agora é ${labelDe(n.role)}. Vale na hora, também nos aparelhos em que já está conectado.`
+      (n) => `${n.name} agora é ${labelDe(n.role)}.`
     );
   const desativar = (m: Member) =>
     atualizar(
       m,
       { ativo: false },
       `Desativar o acesso de ${m.name}? A pessoa sai na hora de todos os aparelhos e não consegue entrar. O nome continua no histórico.`,
-      (n) => `Acesso de ${n.name} desativado. Para devolver, use Reativar.`
+      (n) => `${n.name} desativado.`
     );
   const reativar = (m: Member) =>
     atualizar(
       m,
       { ativo: true },
       `Reativar o acesso de ${m.name}? A pessoa volta a entrar com a mesma senha de antes.`,
-      (n) => `Acesso de ${n.name} reativado (${labelDe(n.role)}).`
+      (n) => `${n.name} reativado.`
     );
 
   // redefinir senha
@@ -186,9 +188,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
       );
       setNotice({
         ok: true,
-        t:
-          `Senha de ${m.name} redefinida. Os aparelhos em que ${m.name} estava conectado precisam entrar de novo, ` +
-          `e no próximo login aparece o aviso de que você redefiniu a senha.`,
+        t: `Senha de ${m.name} redefinida.`,
       });
     } catch (err) {
       const msg = errorText(err, onAuthError);
@@ -209,6 +209,8 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
   const row = (m: Member) => {
     const eu = m.id === me.id;
     const ocupado = rowBusy === m.id;
+    const resumo = memberResumo(m);
+    const muda = admin && !eu;
     return (
       <div key={m.id} className={`member-row${m.ativo ? '' : ' off'}`}>
         <div className="member-avatar" aria-hidden="true">{initialsOf(m.name)}</div>
@@ -217,53 +219,54 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
             <span className="member-name-txt">{m.name}</span>
             {eu && <span className="member-you">você</span>}
           </div>
-          <div className="member-tags">
-            <PerfilBadge role={m.role} label={labelDe(m.role)} />
-            <span className={`member-sit${m.ativo ? ' on' : ' off'}`}>{m.ativo ? 'Ativo' : 'Desativado'}</span>
-          </div>
-          <div className="member-sub">
-            {memberTrilha(m).map((l) => (
-              <span key={l}>{l}</span>
-            ))}
-          </div>
+          <div className="member-sub" title={resumo.completo}>{resumo.curto}</div>
         </div>
-        {admin && !eu && (
-          <div className="member-acts">
-            {m.ativo && (
-              <select
-                className="field-select member-perfil-sel"
-                value={m.role}
+        <div className="member-acts">
+          {muda && m.ativo ? (
+            <select
+              className="field-select member-perfil-sel"
+              value={m.role}
+              disabled={ocupado}
+              onChange={(e) => mudarPerfil(m, e.target.value as Perfil)}
+              aria-label={`Perfil de ${m.name}`}
+            >
+              {perfis.map((p) => (
+                <option key={p.id} value={p.id}>{p.label}</option>
+              ))}
+            </select>
+          ) : (
+            <PerfilBadge role={m.role} label={labelDe(m.role)} />
+          )}
+          {muda && m.ativo && (
+            <>
+              <button
+                type="button"
+                className="member-ico"
                 disabled={ocupado}
-                onChange={(e) => mudarPerfil(m, e.target.value as Perfil)}
-                aria-label={`Perfil de ${m.name}`}
-                title="Mudar o perfil"
+                onClick={() => openReset(resetId === m.id ? null : m.id)}
+                title="Redefinir senha"
+                aria-label={`Redefinir senha de ${m.name}`}
               >
-                {perfis.map((p) => (
-                  <option key={p.id} value={p.id}>{p.label}</option>
-                ))}
-              </select>
-            )}
-            {m.ativo && resetId !== m.id && (
-              <button type="button" className="btn-ghost member-btn" disabled={ocupado} onClick={() => openReset(m.id)}>
-                <Icon name="key" size={15} /> Redefinir senha
+                <Icon name="key" size={16} />
               </button>
-            )}
-            {m.ativo ? (
-              <button type="button" className="btn-ghost member-btn danger" disabled={ocupado} onClick={() => desativar(m)}>
-                <Icon name="ban" size={15} /> Desativar
+              <button
+                type="button"
+                className="member-ico danger"
+                disabled={ocupado}
+                onClick={() => desativar(m)}
+                title="Desativar acesso"
+                aria-label={`Desativar ${m.name}`}
+              >
+                <Icon name="ban" size={16} />
               </button>
-            ) : (
-              <button type="button" className="btn-secondary member-btn" disabled={ocupado} onClick={() => reativar(m)}>
-                Reativar acesso
-              </button>
-            )}
-          </div>
-        )}
-        {eu && (
-          <span className="member-hint">
-            Sua senha: “Trocar minha senha”. Perfil e acesso: {admin ? 'outro administrador muda' : 'um administrador muda'}.
-          </span>
-        )}
+            </>
+          )}
+          {muda && !m.ativo && (
+            <button type="button" className="btn-ghost member-btn" disabled={ocupado} onClick={() => reativar(m)}>
+              Reativar
+            </button>
+          )}
+        </div>
         {resetId === m.id && (
           <div className="member-reset">
             <label className="field-label" htmlFor={`reset-${m.id}`}>
@@ -304,7 +307,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
   return (
     <Sheet
       title="Membros da equipe"
-      sub="Cada pessoa tem nome, senha e perfil próprios."
+      sub="Quem entra no app e o que cada um pode fazer"
       wide
       dirty={!!(name || pw || resetPw || minhaPw)}
       onClose={onClose}
@@ -323,7 +326,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
         )}
         {!admin && (
           <SemPermissao
-            texto={`${perm.motivo('membros.gerenciar')} Para criar um acesso, mudar perfil, redefinir senha ou desativar alguém, fale com um administrador.`}
+            texto="Só um administrador adiciona ou muda membros."
           />
         )}
         <section>
@@ -341,56 +344,39 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
               Desativados <span className="pat-count">{desativados.length}</span>
             </div>
             <div className="member-list">{desativados.map(row)}</div>
-            <div className="field-hint">Não entram mais no app. O nome continua no histórico de tudo o que fizeram.</div>
           </section>
         )}
 
         {admin && (
           <section className="member-add">
             <div className="team-title">Adicionar membro</div>
-            <div className="member-add-grid">
-              <div>
-                <label className="field-label" htmlFor="mem-name">Nome</label>
-                <input
-                  id="mem-name"
-                  className="field-input"
-                  value={name}
-                  maxLength={60}
-                  autoComplete="off"
-                  placeholder="Ex.: Bruno"
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="field-label" htmlFor="mem-pw">
-                  Senha <span className="field-label-hint">mínimo {MIN_PASSWORD} caracteres</span>
-                </label>
-                <PasswordInput id="mem-pw" value={pw} onChange={setPw} onEnter={add} />
-              </div>
-              <div className="member-add-perfil">
-                <label className="field-label" htmlFor="mem-perfil">Perfil</label>
-                <select id="mem-perfil" className="field-select" value={novoPerfil} onChange={(e) => setNovoPerfil(e.target.value as Perfil)}>
-                  {perfis.map((p) => (
-                    <option key={p.id} value={p.id}>{p.label}</option>
-                  ))}
-                </select>
-                {perfilNovo && <div className="field-hint">{perfilNovo.descricao}</div>}
-              </div>
-            </div>
-            {addErr && <div className="reg-error">{addErr}</div>}
-            <div className="member-add-actions">
+            <div className="member-add-row">
+              <input
+                className="field-input"
+                value={name}
+                maxLength={60}
+                autoComplete="off"
+                placeholder="Nome"
+                aria-label="Nome"
+                onChange={(e) => setName(e.target.value)}
+              />
+              <PasswordInput value={pw} onChange={setPw} onEnter={add} placeholder="Senha" />
+              <select className="field-select" value={novoPerfil} onChange={(e) => setNovoPerfil(e.target.value as Perfil)} aria-label="Perfil">
+                {perfis.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
               <button type="button" className="btn-save" disabled={busy} onClick={add}>
-                {busy ? 'Adicionando…' : 'Adicionar membro'}
+                {busy ? 'Adicionando…' : 'Adicionar'}
               </button>
             </div>
-            <div className="field-hint">
-              Sua sessão continua aberta. Combine a senha com a pessoa; ela pode trocá-la depois em “Trocar minha senha”.
-            </div>
+            {perfilNovo && <div className="field-hint">{perfilNovo.descricao}</div>}
+            {addErr && <div className="reg-error">{addErr}</div>}
           </section>
         )}
 
-        <section>
-          <div className="team-title">O que cada perfil pode</div>
+        <details className="perfis-det">
+          <summary>O que cada perfil pode</summary>
           <div className="perfis-lista">
             {perfis.map((p) => (
               <div key={p.id} className="perfis-item">
@@ -399,7 +385,7 @@ export function MembrosModal({ me, onClose, onAuthError }: MembrosProps) {
               </div>
             ))}
           </div>
-        </section>
+        </details>
       </div>
     </Sheet>
   );

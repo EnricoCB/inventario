@@ -2970,37 +2970,48 @@ button, a.btn-link, .pill, .tab {
 }
 
 /* Membros da equipe */
-.member-row { align-items: flex-start; padding: 11px 12px; }
-.member-row .member-avatar { margin-top: 2px; }
+.member-row { padding: 10px 12px; flex-wrap: nowrap; }
+.member-row:has(.member-reset) { flex-wrap: wrap; }
 .member-row.off .member-avatar { opacity: .55; border-style: dashed; }
 .member-row.off .member-name-txt { color: var(--text-2); }
-.member-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-.member-sit { font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; }
-.member-sit::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.member-sit.on { color: var(--green); }
-.member-sit.off { color: var(--red-soft); }
-.member-sub { display: flex; flex-direction: column; gap: 1px; margin-top: 5px; line-height: 1.4; }
-.member-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.member-perfil-sel { width: auto; min-width: 150px; height: 34px; }
-.member-btn { display: inline-flex; align-items: center; gap: 5px; }
-.member-btn.danger { color: var(--red-soft); border-color: var(--red-border); }
-.member-btn.danger:hover:not(:disabled) { background: var(--red-bg); }
-.member-row .member-hint { flex-basis: 100%; padding-left: 40px; }
-.member-add-perfil { grid-column: 1 / -1; }
-.member-add-perfil .field-select { max-width: 260px; }
+.member-info .member-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.member-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.member-perfil-sel { width: 170px; height: 34px; }
+.member-acts .perfil-badge { margin-right: 4px; }
+.member-ico {
+  width: 34px; height: 34px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 6px;
+  background: none; color: var(--text-2);
+}
+.member-ico:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-2); color: var(--text); }
+.member-ico.danger:hover:not(:disabled) { background: var(--red-bg); border-color: var(--red-border); color: var(--red-soft); }
+.member-btn { display: inline-flex; align-items: center; gap: 5px; height: 34px; }
+.member-add-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 170px auto; gap: 8px; align-items: center; }
+.member-add-row .field-input, .member-add-row .field-select, .member-add-row .btn-save { height: 38px; }
+.perfis-det summary {
+  cursor: pointer; font-size: 12.5px; color: var(--text-2);
+  list-style: none; display: inline-flex; align-items: center; gap: 6px;
+}
+.perfis-det summary::-webkit-details-marker { display: none; }
+.perfis-det summary::before { content: '›'; font-size: 15px; transition: transform .15s; }
+.perfis-det[open] summary::before { transform: rotate(90deg); }
+.perfis-det[open] summary { margin-bottom: 8px; }
 .perfis-lista { display: flex; flex-direction: column; border: 1px solid var(--border-2); border-radius: 6px; overflow: hidden; }
 .perfis-item {
-  display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: baseline;
+  display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; align-items: center;
   padding: 8px 12px; border-bottom: 1px solid var(--row-border);
   font-size: 12.5px; line-height: 1.45; color: var(--text-soft);
 }
 .perfis-item:last-child { border-bottom: none; }
 .perfis-item .perfil-badge { justify-self: start; }
 @media (max-width: 699px) {
-  .member-acts { flex-basis: 100%; justify-content: flex-start; padding-left: 40px; }
-  .member-perfil-sel { flex: 1 1 100%; height: 44px; }
-  .member-acts .member-btn { flex: 1; justify-content: center; }
-  .member-add-perfil .field-select { max-width: none; height: 44px; }
+  .member-row { flex-wrap: wrap; }
+  .member-acts { flex-basis: 100%; padding-left: 40px; }
+  .member-perfil-sel { flex: 1; width: auto; height: 44px; }
+  .member-ico { width: 44px; height: 44px; }
+  .member-add-row { grid-template-columns: 1fr; }
+  .member-add-row .field-input, .member-add-row .field-select, .member-add-row .btn-save { height: 44px; }
   .perfis-item { grid-template-columns: 1fr; gap: 4px; }
 }
 
